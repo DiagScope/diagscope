@@ -218,7 +218,9 @@ jobs:
           cd /tmp/releases
           OLD=$(grep -oE 'diagscope-[0-9]+\.[0-9]+\.[0-9]+[^ /]*\.jar' README.md | head -1 | sed -E 's/^diagscope-//; s/\.jar$//')
           if [ -n "$OLD" ] && [ "$OLD" != "$VERSION" ]; then
-            sed -i "s/$OLD/$VERSION/g" README.md
+            # Only the places that name the current version: a blanket replace also rewrote "Versions 0.1.4 and earlier
+            # need Java 25" and the "what changed lately" list, which are history and must keep their versions.
+            OLD="$OLD" perl -0pi -e 's#(\bv|diagscope-|diagscope-maven-plugin:)\Q$ENV{OLD}\E#$1$ENV{VERSION}#g; s#(<artifactId>diagscope-maven-plugin</artifactId>\s*<version>)\Q$ENV{OLD}\E(</version>)#$1$ENV{VERSION}$2#g' README.md
             git config user.name  "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
             git commit -qam "docs: examples at $VERSION"
