@@ -56,9 +56,11 @@ public final class LockNotReleasedRule implements DiagnosticRule {
             var invocations = method.invocations();
 
             // A method that is itself the acquire half of a lock/unlock pair leaves the release to its counterpart.
-            // So does one that does nothing but lock, whatever its name (LinkedBlockingQueue's fullyLock).
+            // So does one that takes several locks and calls nothing else (LinkedBlockingQueue's fullyLock). A single
+            // lock() is not enough to tell: "lock.lock(); total++;" calls nothing else either.
             if (WRAPPER_NAME.matcher(method.id().name()).matches()
-                    || invocations.stream().allMatch(call -> LOCK_METHOD.equals(call.methodName()))) continue;
+                    || invocations.stream().allMatch(call -> LOCK_METHOD.equals(call.methodName()))
+                            && invocations.stream().map(InvocationEvidence::scope).distinct().count() > 1) continue;
 
             // Collect every lock() acquisition in this method
             for (var lockCall : invocations) {
