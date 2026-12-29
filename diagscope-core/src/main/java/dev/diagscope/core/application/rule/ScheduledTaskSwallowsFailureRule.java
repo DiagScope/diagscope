@@ -27,8 +27,12 @@ public final class ScheduledTaskSwallowsFailureRule implements DiagnosticRule {
             if (!DiagnosticSignals.hasAnnotation(method, "Scheduled")) continue;
             if (DiagnosticSignals.isInstrumented(method)) continue;
             for (var evidence : method.catches()) {
-                if (evidence.hasThrow() || evidence.hasLog()) continue;
-                var confidence = Confidence.min(Confidence.HIGH, flowMethod.confidence());
+                if (evidence.failureLeavesMethod() || evidence.hasLog()) continue;
+                // The handler does something with the exception: logFailure(e), errors.record(e).
+                if (evidence.preservesCause()) continue;
+                // A handler with code in it reacts somehow (it drops the dead connection), so it is less certain.
+                var confidence = Confidence.min(evidence.empty() ? Confidence.HIGH : Confidence.MEDIUM,
+                        flowMethod.confidence());
                 findings.add(new Finding(
                         ID, Severity.ERROR, confidence, evidence.location(),
                         "Scheduled task swallows the failure, so the job looks healthy while it is not.",

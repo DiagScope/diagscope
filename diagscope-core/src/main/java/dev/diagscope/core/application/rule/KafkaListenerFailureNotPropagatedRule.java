@@ -42,7 +42,7 @@ public final class KafkaListenerFailureNotPropagatedRule implements DiagnosticRu
         var flowMethod = listener.orElseThrow();
         var findings = new ArrayList<Finding>();
         for (var evidence : flowMethod.method().catches()) {
-            if (evidence.hasThrow() || evidence.explicitlySuppressesSilentCatch()) {
+            if (evidence.failureLeavesMethod() || evidence.explicitlySuppressesSilentCatch()) {
                 continue;
             }
             String exceptionType = simpleName(evidence.exceptionType());

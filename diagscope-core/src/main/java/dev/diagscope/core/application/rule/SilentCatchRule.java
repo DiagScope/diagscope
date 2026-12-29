@@ -6,6 +6,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Reports an empty handler. A comment in it is not a reason to stay silent: {@code // ignore} is exactly what gets
+ * written when nobody decided. Two shapes are often right as they are, and are reported with MEDIUM confidence: an
+ * exception whose name states an expected condition (a {@code FileAlreadyExistsException}, a failed parse), and a
+ * failure to close a resource during cleanup.
+ */
 public final class SilentCatchRule implements DiagnosticRule {
     public static final String ID = "SILENT_CATCH";
 
@@ -18,7 +24,10 @@ public final class SilentCatchRule implements DiagnosticRule {
             var method = flowMethod.method();
             for (var evidence : method.catches()) {
                 if (!evidence.empty() || evidence.explicitlySuppressesSilentCatch()) continue;
-                var confidence = Confidence.min(Confidence.HIGH, flowMethod.confidence());
+                boolean oftenIntended = evidence.guardsOnlyRelease()
+                        || DiagnosticSignals.catchesAnExpectedCondition(evidence);
+                var confidence = Confidence.min(oftenIntended ? Confidence.MEDIUM : Confidence.HIGH,
+                        flowMethod.confidence());
                 findings.add(new Finding(
                         ID, Severity.ERROR, confidence, evidence.location(),
                         "Exception is caught and ignored.",

@@ -50,7 +50,7 @@ public final class InterruptedExceptionSwallowedRule implements DiagnosticRule {
                 if (evidence.hasThrow()) continue;
                 // If the method calls Thread.currentThread().interrupt() anywhere, treat it
                 // as handled — a dedicated finally block or nested call covers all paths.
-                if (methodCallsInterrupt) continue;
+                if (methodCallsInterrupt || handsInterruptOn(method, evidence)) continue;
 
                 var confidence = Confidence.min(Confidence.HIGH, flowMethod.confidence());
                 findings.add(new Finding(
@@ -70,10 +70,20 @@ public final class InterruptedExceptionSwallowedRule implements DiagnosticRule {
         return List.copyOf(findings);
     }
 
+    /** A helper named for the job ({@code ThreadUtils.rethrowInterruptedException(e)}), or a failed test assertion. */
+    private static boolean handsInterruptOn(MethodModel method, CatchEvidence evidence) {
+        return method.invocations().stream()
+                .filter(call -> call.location().startLine() >= evidence.location().startLine()
+                        && call.location().startLine() <= evidence.location().endLine())
+                .anyMatch(call -> call.methodName().matches("\\w+Interrupt(ed)?(Exception)?|interruptedException")
+                                && !call.methodName().startsWith("is")
+                        || "fail".equals(call.methodName()) && RuleSupport.hintText(call).contains("Assert"));
+    }
+
     /** True when the caught type is or includes {@code InterruptedException}. */
     private static boolean catchesInterruptedException(CatchEvidence evidence) {
-        String type = evidence.exceptionType().toLowerCase(Locale.ROOT);
-        return type.contains("interruptedexception");
+        // The exact type: Spring Batch's JobInterruptedException, for one, says nothing about the thread's flag.
+        return evidence.caughtTypes().contains("InterruptedException");
     }
 
     /**

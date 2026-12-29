@@ -16,6 +16,13 @@ projects=(
   spring-cloud-samples/spring-cloud-contract-samples
   spring-guides/tut-spring-boot-kotlin
   sdeleuze/spring-kotlin-functional
+  apolloconfig/apollo
+  halo-dev/halo
+  conductor-oss/conductor
+  spring-cloud/spring-cloud-dataflow
+  apache/fineract
+  alibaba/nacos
+  apache/shenyu
 )
 mkdir -p "$work/src" "$work/out"
 for repo in "${projects[@]}"; do

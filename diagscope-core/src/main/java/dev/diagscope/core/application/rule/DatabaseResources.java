@@ -3,8 +3,10 @@ package dev.diagscope.core.application.rule;
 import dev.diagscope.core.domain.InvocationEvidence;
 import dev.diagscope.core.domain.MethodModel;
 
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Shared recognition of database resource acquisition and release, used by the JDBC, JPA and
@@ -30,9 +32,34 @@ final class DatabaseResources {
     private static final Set<String> JDBC_RESOURCE_TYPES = Set.of(
             "Connection", "Statement", "PreparedStatement", "CallableStatement", "ResultSet");
 
+    /** Driver-specific subtypes: OracleConnection, PgStatement, SQLServerResultSet. */
+    private static final Pattern VENDOR_JDBC_TYPE = Pattern.compile(
+            "(Oracle|Pg|PG|MySQL|Maria|SQLServer|DB2|H2|Hikari|Jdbc|JDBC)\\w*(Connection|Statement|ResultSet)");
+
+    private static final Pattern JDBC_LOOKALIKE = Pattern.compile(
+            "(?!javax?\\.sql\\.).+\\.(Connection|Statement|PreparedStatement|CallableStatement|ResultSet)\\??");
+
+    /** Calls that hand the object they receive to something that outlives the method: a map, a list, a holder. */
+    private static final Set<String> HAND_OVERS = Set.of(
+            "put", "putIfAbsent", "add", "addLast", "addFirst", "offer", "push", "set", "register", "store");
+
+    private static final Pattern RELEASE_HELPER = Pattern.compile("(close|release)\\w*");
+
     private static final Set<String> RELEASES = Set.of("close", "releaseConnection", "closeConnection");
 
     private DatabaseResources() {
+    }
+
+    /**
+     * True when the variable leaves the method: a lambda returns it ({@code connection -> { ps = ...; return ps; }}, a
+     * {@code PreparedStatementCreator}, whose statement JdbcTemplate closes), or it is stored somewhere that lives on.
+     */
+    static boolean handedOver(MethodModel method, String variable) {
+        if (variable.isBlank()) return false;
+        boolean returned = method.annotationAttribute(MethodModel.RETURNED_NAMES_ANNOTATION, "names").stream()
+                .flatMap(names -> Arrays.stream(names.split(","))).anyMatch(variable::equals);
+        return returned || method.invocations().stream().anyMatch(call ->
+                HAND_OVERS.contains(call.methodName()) && call.arguments().contains(variable));
     }
 
     /** True when the method itself returns a JDBC resource, so its caller owns and closes what it acquires. */
@@ -46,16 +73,39 @@ final class DatabaseResources {
     }
 
     private static String simpleReturnType(MethodModel method) {
-        String type = method.returnType();
+        return simpleType(method.returnType());
+    }
+
+    private static String simpleType(String type) {
         int generics = type.indexOf('<');
         if (generics >= 0) type = type.substring(0, generics);
         int dot = type.lastIndexOf('.');
         if (dot >= 0) type = type.substring(dot + 1);
-        return type.trim();
+        return type.replace("?", "").trim();
+    }
+
+    /** False only when the source declares the variable with a type that is not a JDBC one. */
+    private static boolean mayHoldJdbcResource(InvocationEvidence invocation) {
+        // java.sql.Connection is only visible through an import, so another package's Connection is another class
+        String declared = invocation.assignedType();
+        if (JDBC_LOOKALIKE.matcher(declared).matches()) return false;
+        String type = simpleType(declared);
+        return type.isEmpty() || JDBC_RESOURCE_TYPES.contains(type) || VENDOR_JDBC_TYPE.matcher(type).matches();
+    }
+
+    /**
+     * True when nothing in the source says that a {@code getConnection()} hands out a JDBC connection: neither the
+     * receiver nor the variable has a visible type. Many clients have a method of that name.
+     */
+    static boolean connectionKindUnknown(InvocationEvidence invocation) {
+        return "getConnection".equals(invocation.methodName()) && invocation.assignedType().isBlank()
+                && CONNECTION_SOURCE_HINTS.stream().noneMatch(hint(invocation)::contains);
     }
 
     /** True when the receiver of the call is recognisably a JDBC handle rather than an unrelated API. */
     static boolean looksJdbc(InvocationEvidence invocation) {
+        // Index conn = getConnection(name), HttpURLConnection conn = getConnection(url)
+        if (!mayHoldJdbcResource(invocation)) return false;
         if ("getConnection".equals(invocation.methodName())) {
             // A resolved receiver that is not a pool or driver (Liquibase's Database, a framework's own handle)
             // hands out a connection it owns and closes itself.
@@ -95,7 +145,10 @@ final class DatabaseResources {
             if (!isRelease(invocation, variable)) {
                 continue;
             }
-            if (invocation.insideFinally()) {
+            int line = invocation.location().startLine();
+            boolean onFailure = method.catches().stream().anyMatch(handler ->
+                    line >= handler.location().startLine() && line <= handler.location().endLine());
+            if (invocation.insideFinally() || onFailure) {
                 return Release.GUARDED;
             }
             release = Release.HAPPY_PATH_ONLY;
@@ -104,13 +157,13 @@ final class DatabaseResources {
     }
 
     private static boolean isRelease(InvocationEvidence invocation, String variable) {
-        if (!RELEASES.contains(invocation.methodName())) {
-            return false;
-        }
-        if (variable.equals(invocation.scope())) {
+        if (RELEASES.contains(invocation.methodName()) && variable.equals(invocation.scope())) {
             return true;
         }
-        // DataSourceUtils.releaseConnection(connection, dataSource) and friends pass the handle along.
+        if (!RELEASE_HELPER.matcher(invocation.methodName()).matches()) {
+            return false;
+        }
+        // DataSourceUtils.releaseConnection(connection, dataSource), closeQuietly(connection) and friends.
         return invocation.arguments().stream().anyMatch(variable::equals);
     }
 

@@ -51,10 +51,16 @@ public final class SecretInStringLiteralRule implements ProjectRule {
     // Words that contain a hint without naming a credential: tokenizer("standard"), tokenFilters(...)
     private static final Pattern NOT_A_CREDENTIAL = Pattern.compile("tokeniz\\w*|tokenfilters?|tokenstream");
 
+    // Names of something about a credential: token_type=bearer, setPasswordEncoder("bcrypt"), token.url
+    private static final Pattern ABOUT_A_CREDENTIAL = Pattern.compile(
+            "\\w*(type|name|url|uri|path|endpoint|header|field|prefix|expiry|expiration|ttl|timeout|length|size|count"
+                    + "|algorithm|encoder|transformer|enabled)");
+
     // Names that mention a credential without setting one: exceptions, validators, queries
     // (new BadCredentialsException("Failed to ..."), validatePassword("admin", ...), getToken("x"))
     private static final Pattern NOT_A_SETTER = Pattern.compile(
-            "(validate|check|verify|is|has|get|find|matches|encode|hash|require|assert|ensure|authenticate)\\w*"
+            "(validate|check|verify|is|has|get|find|matches|encode|hash|require|assert|ensure|authenticate"
+                    + "|resolve|lookup|load|read|fetch|retrieve|remove|delete|clear|mask|redact)\\w*"
                     + "|\\w*(exception|error|validator|policy|message|constraint)");
 
     // Names of put/set operations on maps or configuration objects
@@ -125,6 +131,7 @@ public final class SecretInStringLiteralRule implements ProjectRule {
 
     /** True when the normalised word (or its substrings) matches a known secret-hint token. */
     private static boolean isSecretHintWord(String normWord) {
+        if (ABOUT_A_CREDENTIAL.matcher(normWord).matches()) return false;
         String word = NOT_A_CREDENTIAL.matcher(normWord).replaceAll("");
         return SECRET_HINTS.stream().anyMatch(word::contains);
     }
@@ -140,6 +147,12 @@ public final class SecretInStringLiteralRule implements ProjectRule {
         if (value.startsWith("${") || value.startsWith("#{")) return false;
         // XML-style or angle-bracket placeholder
         if (value.startsWith("<") && value.endsWith(">")) return false;
+        // A whole value in brackets is a marker: "[PROTECTED]", or "{noop}", an encoder id with an empty password
+        if (value.strip().matches("\\[[^\\]]*]|\\{[^}]*}|\\([^)]*\\)")) return false;
+        // A security expression, not a value: tokenKeyAccess("permitAll()")
+        if (value.strip().matches("\\w+\\([^)]*\\)")) return false;
+        // The name of a token count in an LLM request: tokenFieldTransformer("max_tokens")
+        if (value.strip().matches("(?i)[a-z_]+_tokens")) return false;
         // Common stand-in / placeholder strings
         if (PLACEHOLDER_VALUE.matcher(value.strip()).matches()) return false;
         // A sentence is a message, not a secret: "Empty password not supported"

@@ -44,7 +44,8 @@ public final class EntityManagerLeakRule implements DiagnosticRule {
                 }
                 // A factory hands the EntityManager to its caller, and a field keeps it for the object's lifetime:
                 // in both the close is somewhere else, so "never closed in this method" is not a leak.
-                if (handsResourceToCaller || invocation.assignedToField()) {
+                if (handsResourceToCaller || invocation.assignedToField()
+                        || DatabaseResources.handedOver(method, invocation.assignedTo())) {
                     continue;
                 }
                 if (DatabaseResources.releaseOf(method, invocation.assignedTo())

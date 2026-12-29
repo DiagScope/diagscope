@@ -34,8 +34,11 @@ public final class TransactionalRollbackSuppressedRule implements DiagnosticRule
      */
     private static final Set<String> LOCAL_FAILURES = Set.of(
             "NumberFormatException", "DateTimeParseException", "ParseException", "UnknownHostException",
-            "UnsupportedEncodingException", "URISyntaxException", "MalformedURLException",
-            "NoSuchAlgorithmException", "NoSuchMethodException", "ClassNotFoundException");
+            "UnsupportedEncodingException", "IOException", "GeneralSecurityException", "URISyntaxException", "MalformedURLException",
+            "NoSuchAlgorithmException", "NoSuchMethodException", "ClassNotFoundException",
+            // "No row" is an answer. NoResultException does not mark the transaction for rollback (its Javadoc), and
+            // JdbcTemplate raises EmptyResultDataAccessException itself, after the query succeeded.
+            "NoResultException", "EmptyResultDataAccessException");
 
     @Override
     public String id() {
@@ -50,11 +53,16 @@ public final class TransactionalRollbackSuppressedRule implements DiagnosticRule
             if (!method.annotations().contains("Transactional")) {
                 continue;
             }
+            // A read-only transaction has no partial write to commit.
+            if (method.annotationAttribute("Transactional", "readOnly").filter("true"::equals).isPresent()) {
+                continue;
+            }
             for (CatchEvidence evidence : method.catches()) {
-                if (evidence.hasThrow() || evidence.explicitlySuppressesSilentCatch() || evidence.runsOnOtherThread()) {
+                if (evidence.failureLeavesMethod() || evidence.explicitlySuppressesSilentCatch()
+                        || evidence.runsOnOtherThread()) {
                     continue;
                 }
-                if (LOCAL_FAILURES.contains(evidence.exceptionType().substring(evidence.exceptionType().lastIndexOf('.') + 1))) {
+                if (LOCAL_FAILURES.containsAll(evidence.caughtTypes())) {
                     continue;
                 }
                 if (marksRollback(method, evidence.location())) {

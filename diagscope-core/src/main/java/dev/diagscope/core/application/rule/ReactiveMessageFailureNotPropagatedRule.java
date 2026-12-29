@@ -40,7 +40,7 @@ public final class ReactiveMessageFailureNotPropagatedRule implements Diagnostic
 
         var findings = new ArrayList<Finding>();
         for (var evidence : consumer.method().catches()) {
-            if (evidence.hasThrow() || evidence.explicitlySuppressesSilentCatch()) continue;
+            if (evidence.failureLeavesMethod() || evidence.explicitlySuppressesSilentCatch()) continue;
             String exceptionType = simpleName(evidence.exceptionType());
             Confidence evidenceConfidence = BROAD_EXCEPTIONS.contains(exceptionType)
                     ? Confidence.MEDIUM : Confidence.LOW;

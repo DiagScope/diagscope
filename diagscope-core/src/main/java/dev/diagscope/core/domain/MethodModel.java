@@ -1,12 +1,14 @@
 package dev.diagscope.core.domain;
 
-import java.util.LinkedHashMap;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * A method as the rules see it.
@@ -39,6 +41,12 @@ public record MethodModel(
         boolean declaringTypeIsInterface,
         List<SourceLocation> throwsInFinally
 ) {
+    /** The same method with other catch evidence. */
+    public MethodModel withCatches(List<CatchEvidence> other) {
+        return new MethodModel(id, location, annotations, other, invocations, metricTags, metricNames, calls,
+                proxy, annotationAttributes, callableShape, returnType, declaringTypeIsInterface, throwsInFinally);
+    }
+
     /** The same method under another identity, used to qualify a repeat declared in another module. */
     public MethodModel withId(MethodId other) {
         return new MethodModel(other, location, annotations, catches, invocations, metricTags, metricNames, calls,
@@ -51,6 +59,16 @@ public record MethodModel(
      * {@code Final} annotation used for effectively final Kotlin methods.
      */
     public static final String SUSPEND_ANNOTATION = "Suspend";
+    /**
+     * Synthetic marker on a method that never returns normally: every path ends in a {@code throw}. A handler that
+     * calls one has rethrown the failure, although no {@code throw} is written in it.
+     */
+    public static final String ALWAYS_THROWS_ANNOTATION = "AlwaysThrows";
+    /**
+     * Synthetic annotation listing, in its {@code names} attribute (comma separated), the variables that the method,
+     * or a lambda in it, returns by name. A resource kept in one of them belongs to whoever receives it.
+     */
+    public static final String RETURNED_NAMES_ANNOTATION = "ReturnedNames";
     /** Synthetic marker on an interface method that has a body (a Java default method). */
     public static final String IMPLEMENTED_IN_INTERFACE_ANNOTATION = "ImplementedInInterface";
 
@@ -91,16 +109,18 @@ public record MethodModel(
         Objects.requireNonNull(proxy, "proxy");
         Objects.requireNonNull(callableShape, "callableShape");
         returnType = returnType == null ? "" : returnType;
-        annotations = Set.copyOf(annotations);
+        // Sorted, not Set.copyOf: that one iterates in an order that changes from one JVM run to the next, and a rule
+        // that names "the first" annotation would change its evidence, and so the fingerprint, between two scans.
+        annotations = Collections.unmodifiableSet(new TreeSet<>(annotations));
         catches = List.copyOf(catches);
         invocations = List.copyOf(invocations);
         metricTags = List.copyOf(metricTags);
         metricNames = List.copyOf(metricNames);
         calls = List.copyOf(calls);
         throwsInFinally = List.copyOf(throwsInFinally == null ? List.of() : throwsInFinally);
-        var copy = new LinkedHashMap<String, Map<String, String>>();
-        annotationAttributes.forEach((annotation, attributes) -> copy.put(annotation, Map.copyOf(attributes)));
-        annotationAttributes = Map.copyOf(copy);
+        var copy = new TreeMap<String, Map<String, String>>();
+        annotationAttributes.forEach((annotation, attributes) -> copy.put(annotation, Collections.unmodifiableMap(new TreeMap<>(attributes))));
+        annotationAttributes = Collections.unmodifiableMap(copy);
     }
 
     /**

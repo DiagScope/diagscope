@@ -512,6 +512,23 @@ class CalibrationRulesTest {
     }
 
     @Test
+    void theAnnotationsOfAMethodAreSortedWhateverTheJvmOrder() {
+        var method = service("run", Set.of("Timed", "Counted", "Async", "Scheduled", "Transactional", "Cacheable"));
+        assertThat(method.annotations())
+                .containsExactly("Async", "Cacheable", "Counted", "Scheduled", "Timed", "Transactional");
+    }
+
+    @Test
+    void anAsyncTransactionalEventListener_isTheRecommendedSetup_notAnError() {
+        var listener = method("example.Shipping", "on", Set.of("Async", "Transactional", "TransactionalEventListener"), "void");
+        assertThat(new TransactionalEventListenerMissingPhaseRule().evaluate(project(listener)))
+                .singleElement().satisfies(finding -> {
+                    assertThat(finding.severity()).isEqualTo(Severity.INFO);
+                    assertThat(finding.message()).doesNotContain("no transaction");
+                });
+    }
+
+    @Test
     void credentialNamedExceptionsAndSentencesAreNotSecrets() {
         var exception = service("a", Set.of("Service"), literalCall("BadCredentialsException", "\"Failed to get user permissions\""));
         var validator = service("b", Set.of("Service"), literalCall("validatePassword", "\"admin\""));

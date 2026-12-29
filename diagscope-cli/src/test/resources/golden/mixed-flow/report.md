@@ -194,7 +194,7 @@ Exception is caught and ignored.
 
 **Why it matters:** The failure disappears at this line. The caller keeps running as if the operation succeeded, and no trace of the original error reaches logs or traces.
 
-**How it was detected:** The catch block body is empty (or only contains comments) and carries no DiagScope suppression.
+**How it was detected:** The catch block body is empty (or only contains comments) and carries no DiagScope suppression. Confidence is MEDIUM when the exception names an expected condition (NotFound, AlreadyExists, a failed parse) or the protected block only closes a resource, HIGH otherwise.
 
 **Suggested action:** Log, propagate, preserve the cause, or use an explicit DiagScope suppression with a reason.
 
@@ -319,7 +319,7 @@ Exception is converted to a normal return value without preserving diagnostic ev
 
 **Why it matters:** Downstream code cannot distinguish 'no data' from 'the call failed', so the incident surfaces later as wrong data instead of as an error.
 
-**How it was detected:** The catch block returns a constant or empty value and never logs, rethrows, or records the cause.
+**How it was detected:** The catch block returns a constant or empty value and never logs, rethrows, records the cause or counts a metric. Not reported: 'not found' exceptions, a handler that restores the interrupt flag, and a failure returned as a value (Mono.error). Confidence is HIGH only when the result is a constant and the exception does not name an expected condition.
 
 **Suggested action:** Preserve the cause, emit a diagnostic signal, or return a result containing a stable failure code.
 

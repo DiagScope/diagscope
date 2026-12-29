@@ -48,7 +48,8 @@ public final class JdbcResourceLeakRule implements DiagnosticRule {
                 }
                 // A factory hands the resource to its caller, and a field keeps it for the object's lifetime:
                 // in both the close is somewhere else, so "never closed in this method" is not a leak.
-                if (handsResourceToCaller || invocation.assignedToField()) {
+                if (handsResourceToCaller || invocation.assignedToField()
+                        || DatabaseResources.handedOver(method, invocation.assignedTo())) {
                     continue;
                 }
                 // Statement.close() closes its current ResultSet (JDK Javadoc), so a ResultSet read from a named
@@ -64,6 +65,7 @@ public final class JdbcResourceLeakRule implements DiagnosticRule {
                 }
 
                 Confidence ruleConfidence = invocation.assignedTo().isBlank()
+                        || DatabaseResources.connectionKindUnknown(invocation)
                         ? Confidence.MEDIUM
                         : Confidence.HIGH;
                 Confidence confidence = Confidence.min(ruleConfidence, flowMethod.confidence());

@@ -3,6 +3,8 @@ package dev.diagscope.core.application.rule;
 import dev.diagscope.core.domain.Confidence;
 import dev.diagscope.core.domain.Finding;
 import dev.diagscope.core.domain.Flow;
+import dev.diagscope.core.domain.InvocationEvidence;
+import dev.diagscope.core.domain.MethodModel;
 import dev.diagscope.core.domain.RelatedFlow;
 import dev.diagscope.core.domain.Severity;
 
@@ -10,7 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** Reports failure logs written in a method that handles exceptions without passing the throwable. */
+/** Reports failure logs written inside a catch block that do not pass the caught exception on. */
 public final class LogWithoutThrowableRule implements DiagnosticRule {
     public static final String ID = "LOG_WITHOUT_THROWABLE";
 
@@ -28,6 +30,8 @@ public final class LogWithoutThrowableRule implements DiagnosticRule {
             for (var invocation : method.invocations()) {
                 if (!DiagnosticSignals.isFailureLogCall(invocation)) continue;
                 if (DiagnosticSignals.mentionsThrowable(invocation.arguments())) continue;
+                // Outside a handler there is no throwable to pass: log.warn("Channel is closed already").
+                if (!insideHandler(method, invocation)) continue;
                 var confidence = Confidence.min(Confidence.MEDIUM, flowMethod.confidence());
                 findings.add(new Finding(
                         ID, Severity.WARNING, confidence, invocation.location(),
@@ -41,5 +45,11 @@ public final class LogWithoutThrowableRule implements DiagnosticRule {
             }
         }
         return List.copyOf(findings);
+    }
+
+    private static boolean insideHandler(MethodModel method, InvocationEvidence invocation) {
+        int line = invocation.location().startLine();
+        return method.catches().stream().anyMatch(handler ->
+                line >= handler.location().startLine() && line <= handler.location().endLine());
     }
 }

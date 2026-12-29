@@ -36,6 +36,10 @@ public final class ObjectInputStreamRiskRule implements ProjectRule {
         for (MethodModel method : project.methods().values()) {
             if (RuleSupport.isTestCode(method)) continue;
             if (RuleSupport.calls(method, "setObjectInputFilter", "createFilter", "setSerialFilter")) continue;
+            // Serializing and reading back in one method is the deep-copy idiom: the bytes never left the process.
+            if (method.invocations().stream().anyMatch(call -> RuleSupport.isConstructorOf(call, "ObjectOutputStream"))) {
+                continue;
+            }
             for (InvocationEvidence invocation : method.invocations()) {
                 if (!RuleSupport.isConstructorOf(invocation, "ObjectInputStream")) continue;
                 findings.add(new Finding(

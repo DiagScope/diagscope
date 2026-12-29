@@ -39,7 +39,7 @@ public final class TestSwallowsExceptionRule implements ProjectRule {
             if (!TestSupport.isTestMethod(method)) continue;
             for (var caught : method.catches()) {
                 String type = simple(caught.exceptionType());
-                if (!BROAD.contains(type) || caught.hasThrow()) continue;
+                if (!BROAD.contains(type) || caught.failureLeavesMethod()) continue;
                 boolean checksAfter = method.invocations().stream().anyMatch(call ->
                         TestSupport.isAssertionCall(call) && call.location().startLine() >= caught.location().startLine());
                 if (checksAfter) continue;

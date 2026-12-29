@@ -4,6 +4,34 @@ All notable project changes are recorded in this file.
 
 ## Unreleased
 
+### Fixed
+
+- False positives, found by scanning 16 open-source projects that no rule had been tuned on. The findings the
+  `init-agent` hook blocks on (ERROR with HIGH confidence) go from 641 to 309 on those projects, and every cause has a
+  regression test. The numbers, and what is still wrong, are in
+  [RULE_AUDIT.md](docs/RULE_AUDIT.md#third-calibration-round-projects-the-rules-had-never-seen).
+  - `REACTIVE_RESULT_DISCARDED` (1.1.0) no longer reports a value that a lambda, a `switch` or a Kotlin `if`/`when`/`try`
+    branch returns: `known.flatMap(found -> found ? Mono.just(x) : register())`.
+  - `TX_ROLLBACK_SUPPRESSED` (1.3.0) understands a handler that calls a helper which always throws, and one that
+    collects failures the method throws at the end. It skips read-only transactions and "no row" exceptions.
+  - `AOP_SELF_INVOCATION` (1.2.0) skips a `@Transactional` callee that would only have joined the caller's transaction.
+  - `JDBC_RESOURCE_NOT_CLOSED` (1.3.0) reads the declared type and its import, so an `HttpURLConnection` or a project's own
+    `Connection` is not a JDBC one, and skips a statement that a lambda returns or a connection stored in a map.
+  - `SILENT_CATCH` and `SILENT_FAILURE_CONVERSION` (1.2.0) report an exception that names an expected condition
+    (`AlreadyExists`, a failed parse) with MEDIUM confidence. "Not found" turned into an empty result, a restored
+    interrupt flag and a failure returned as a value (`Mono.error`) are no longer reported.
+  - `LOG_WITHOUT_THROWABLE` (1.1.0) only looks inside the `catch` block.
+  - `N_PLUS_ONE_QUERY_RISK` (1.1.0) and the other loop rules skip the query a for-each iterates over, and calls on a path
+    that then leaves the loop.
+  - `TRANSACTIONAL_EVENT_LISTENER_MISSING_PHASE` (2.1.0) is INFO with `@Async` too. That combination is what Spring Modulith's
+    `@ApplicationModuleListener` declares, and it was reported as an error.
+  - `INTERRUPTED_EXCEPTION_SWALLOWED`, `OBJECT_INPUT_STREAM_RISK`, `SECRET_IN_STRING_LITERAL`, `SPAN_NOT_CLOSED`,
+    `DB_RESOURCE_CLOSE_NOT_GUARDED`, `LOCK_NOT_RELEASED`, `JPA_ENTITY_MANAGER_NOT_CLOSED` and
+    `SCHEDULED_TASK_SWALLOWS_FAILURE`: narrower, see the audit.
+- The fingerprint of `TIMED_ON_PRIVATE_METHOD`, `SCHEDULED_NO_INITIAL_DELAY` and `TRANSACTIONAL_ON_FINAL_METHOD` findings
+  could change between two scans of the same code, so a baseline could stop matching them. If yours lists any of these,
+  run `--update-baseline` once.
+
 ## 0.1.8 — 2026-10-19
 
 ### Fixed
