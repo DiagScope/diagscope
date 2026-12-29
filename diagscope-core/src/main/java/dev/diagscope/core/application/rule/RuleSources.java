@@ -140,11 +140,13 @@ public final class RuleSources {
         SOURCED.put("TRANSACTIONAL_ASYNC_COMBINATION", List.of(
                 "https://github.com/spring-projects/spring-framework/blob/main/spring-context/src/main/java/org/springframework/scheduling/annotation/AsyncAnnotationBeanPostProcessor.java"));
         SOURCED.put("TRANSACTIONAL_EVENT_LISTENER_MISSING_PHASE", List.of(
-                "https://github.com/spring-projects/spring-framework/blob/main/spring-tx/src/main/java/org/springframework/transaction/event/TransactionPhase.java"));
+                "https://github.com/spring-projects/spring-framework/blob/main/spring-tx/src/main/java/org/springframework/transaction/event/TransactionPhase.java",
+                "https://github.com/spring-projects/spring-modulith/blob/main/spring-modulith-events/spring-modulith-events-api/src/main/java/org/springframework/modulith/events/ApplicationModuleListener.java"));
         SOURCED.put("TRANSACTION_ISOLATION_DANGEROUS", List.of(
                 "https://www.postgresql.org/docs/current/transaction-iso.html"));
         SOURCED.put("TX_ROLLBACK_SUPPRESSED", List.of(
-                "https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html"));
+                "https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html",
+                "https://github.com/jakartaee/persistence/blob/main/api/src/main/java/jakarta/persistence/NoResultException.java"));
         SOURCED.put("TRANSACTIONAL_NO_ROLLBACK_FOR_EXCEPTION", List.of(
                 "https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html"));
         SOURCED.put("TX_PROPAGATION_MISMATCH", List.of(
@@ -176,7 +178,8 @@ public final class RuleSources {
         SOURCED.put("CACHEABLE_ON_PRIVATE_METHOD", List.of(
                 "https://docs.spring.io/spring-framework/reference/core/aop/proxying.html"));
         SOURCED.put("AOP_SELF_INVOCATION", List.of(
-                "https://docs.spring.io/spring-framework/reference/core/aop/proxying.html"));
+                "https://docs.spring.io/spring-framework/reference/core/aop/proxying.html",
+                "https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html"));
         SOURCED.put("FEIGN_CLIENT_NO_FALLBACK", List.of(
                 "https://docs.spring.io/spring-cloud-openfeign/reference/spring-cloud-openfeign.html"));
         SOURCED.put("JDBC_TEMPLATE_CONNECTION_ESCAPE", List.of(

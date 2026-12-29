@@ -41,6 +41,7 @@ import org.jetbrains.kotlin.psi.KtAnnotated;
 import org.jetbrains.kotlin.psi.KtAnnotationEntry;
 import org.jetbrains.kotlin.psi.KtBinaryExpression;
 import org.jetbrains.kotlin.psi.KtBlockExpression;
+import org.jetbrains.kotlin.psi.KtBreakExpression;
 import org.jetbrains.kotlin.psi.KtCallExpression;
 import org.jetbrains.kotlin.psi.KtCatchClause;
 import org.jetbrains.kotlin.psi.KtClass;
@@ -48,6 +49,8 @@ import org.jetbrains.kotlin.psi.KtClassOrObject;
 import org.jetbrains.kotlin.psi.KtExpression;
 import org.jetbrains.kotlin.psi.KtFinallySection;
 import org.jetbrains.kotlin.psi.KtFile;
+import org.jetbrains.kotlin.psi.KtForExpression;
+import org.jetbrains.kotlin.psi.KtIfExpression;
 import org.jetbrains.kotlin.psi.KtLambdaArgument;
 import org.jetbrains.kotlin.psi.KtLambdaExpression;
 import org.jetbrains.kotlin.psi.KtLoopExpression;
@@ -63,6 +66,7 @@ import org.jetbrains.kotlin.psi.KtSimpleNameStringTemplateEntry;
 import org.jetbrains.kotlin.psi.KtThrowExpression;
 import org.jetbrains.kotlin.psi.KtTryExpression;
 import org.jetbrains.kotlin.psi.KtTypeReference;
+import org.jetbrains.kotlin.psi.KtWhenEntry;
 import org.jetbrains.kotlin.psi.ValueArgument;
 
 import java.io.IOException;
@@ -317,6 +321,14 @@ public final class KotlinParserProjectAnalyzer implements ProjectAnalyzer {
                             .filter(Objects::nonNull).collect(java.util.stream.Collectors.joining(",")))));
         }
         parameterAnnotationsOf(function).ifPresent(annotations::add);
+        if (alwaysThrows(function)) {
+            annotations.add(new AnnotationDescriptor(MethodModel.ALWAYS_THROWS_ANNOTATION, Map.of()));
+        }
+        String returnedNames = returnedNames(function);
+        if (!returnedNames.isEmpty()) {
+            annotations.add(new AnnotationDescriptor(MethodModel.RETURNED_NAMES_ANNOTATION,
+                    Map.of("names", returnedNames)));
+        }
         annotations.add(new AnnotationDescriptor(MethodModel.CYCLOMATIC_ANNOTATION,
                 Map.of("value", Integer.toString(cyclomaticComplexity(function)))));
         var nullChecked = nullCheckedNames(function);
@@ -340,13 +352,58 @@ public final class KotlinParserProjectAnalyzer implements ProjectAnalyzer {
                 : Optional.of(new AnnotationDescriptor(MethodModel.PARAMETER_ANNOTATIONS, byIndex));
     }
 
+    /** Variables returned by name, by the function or as the last expression of a lambda in it. */
+    private static String returnedNames(KtNamedFunction function) {
+        var names = new java.util.TreeSet<String>();
+        for (KtReturnExpression expression : PsiTreeUtil.findChildrenOfType(function, KtReturnExpression.class)) {
+            if (belongsToFunction(expression, function)
+                    && expression.getReturnedExpression() instanceof KtNameReferenceExpression name) {
+                names.add(name.getReferencedName());
+            }
+        }
+        for (KtLambdaExpression lambda : PsiTreeUtil.findChildrenOfType(function, KtLambdaExpression.class)) {
+            var body = lambda.getBodyExpression();
+            if (body == null || body.getStatements().isEmpty() || !belongsToFunction(lambda, function)) continue;
+            if (body.getStatements().get(body.getStatements().size() - 1) instanceof KtNameReferenceExpression name) {
+                names.add(name.getReferencedName());
+            }
+        }
+        return String.join(",", names);
+    }
+
+    /** True when no path of the function returns: declared {@code Nothing}, or no {@code return} and a throw at the end. */
+    private static boolean alwaysThrows(KtNamedFunction function) {
+        if (function.getBodyExpression() == null) return false;
+        if (function.getTypeReference() != null && "Nothing".equals(function.getTypeReference().getTypeText())) return true;
+        return endsInThrow(function.getBodyExpression())
+                && PsiTreeUtil.findChildrenOfType(function, KtReturnExpression.class).stream()
+                        .noneMatch(expression -> belongsToFunction(expression, function));
+    }
+
+    private static boolean endsInThrow(KtExpression expression) {
+        if (expression instanceof KtThrowExpression) return true;
+        if (expression instanceof KtBlockExpression block) {
+            var statements = block.getStatements();
+            return !statements.isEmpty() && endsInThrow(statements.get(statements.size() - 1));
+        }
+        if (expression instanceof KtIfExpression conditional) {
+            return endsInThrow(conditional.getThen()) && endsInThrow(conditional.getElse());
+        }
+        if (expression instanceof KtTryExpression guarded) {
+            return guarded.getFinallyBlock() != null && endsInThrow(guarded.getFinallyBlock().getFinalExpression())
+                    || endsInThrow(guarded.getTryBlock())
+                            && guarded.getCatchClauses().stream().allMatch(clause -> endsInThrow(clause.getCatchBody()));
+        }
+        return false;
+    }
+
     /** McCabe cyclomatic complexity: one path plus one per decision point (lambdas count towards their function). */
     private static int cyclomaticComplexity(KtNamedFunction function) {
         return 1
-                + countOwned(function, org.jetbrains.kotlin.psi.KtIfExpression.class, element -> true)
+                + countOwned(function, KtIfExpression.class, element -> true)
                 + countOwned(function, KtLoopExpression.class, element -> true)
                 + countOwned(function, KtCatchClause.class, element -> true)
-                + countOwned(function, org.jetbrains.kotlin.psi.KtWhenEntry.class, entry -> !entry.isElse())
+                + countOwned(function, KtWhenEntry.class, entry -> !entry.isElse())
                 + countOwned(function, KtBinaryExpression.class, binary -> {
                     var token = binary.getOperationToken();
                     return token == KtTokens.ANDAND || token == KtTokens.OROR || token == KtTokens.ELVIS;
@@ -518,7 +575,64 @@ public final class KotlinParserProjectAnalyzer implements ProjectAnalyzer {
         boolean empty = body instanceof KtBlockExpression block && block.getStatements().isEmpty();
         return new CatchEvidence(location(root, file, lines, clause), exceptionType, empty, hasLog,
                 !throwsFound.isEmpty(), hasReturn, returnedExpression, suppression, preservesCause, stableFailureCode,
-                false, losesCauseOnRethrow(throwsFound, body, exceptionVariable));
+                false, losesCauseOnRethrow(throwsFound, body, exceptionVariable),
+                thrownAfterTheHandler(clause, body, exceptionVariable), guardsOnlyRelease(clause));
+    }
+
+    private static final Set<String> COLLECTING_METHODS = Set.of(
+            "add", "addAll", "addFirst", "addLast", "offer", "put", "set", "accept", "addSuppressed");
+
+    /**
+     * True when the handler keeps the exception in a variable and the function throws because of that variable further
+     * down: {@code errors += e} in a loop, then {@code if (errors.isNotEmpty()) throw JobException(errors)}.
+     */
+    private static boolean thrownAfterTheHandler(KtCatchClause clause, KtExpression body, String exceptionVariable) {
+        if (body == null || exceptionVariable.isBlank()) return false;
+        var keepers = new LinkedHashSet<String>();
+        for (KtCallExpression call : PsiTreeUtil.findChildrenOfType(body, KtCallExpression.class)) {
+            boolean collects = COLLECTING_METHODS.contains(methodName(call)) && call.getValueArguments().stream()
+                    .map(ValueArgument::getArgumentExpression).filter(Objects::nonNull)
+                    .anyMatch(argument -> exceptionVariable.equals(argument.getText()));
+            if (collects && scope(call).matches("\\w+")) keepers.add(scope(call));
+        }
+        for (KtBinaryExpression assignment : PsiTreeUtil.findChildrenOfType(body, KtBinaryExpression.class)) {
+            String operator = assignment.getOperationReference().getText();
+            if (("=".equals(operator) || "+=".equals(operator)) && assignment.getRight() != null
+                    && exceptionVariable.equals(assignment.getRight().getText())
+                    && assignment.getLeft() instanceof KtNameReferenceExpression kept) {
+                keepers.add(kept.getReferencedName());
+            }
+        }
+        if (keepers.isEmpty()) return false;
+        KtNamedFunction function = PsiTreeUtil.getParentOfType(clause, KtNamedFunction.class);
+        var lambda = PsiTreeUtil.getParentOfType(clause, KtLambdaExpression.class);
+        int end = clause.getTextRange().getEndOffset();
+        return PsiTreeUtil.findChildrenOfType(function, KtThrowExpression.class).stream()
+                .filter(thrown -> thrown.getTextOffset() >= end
+                        && PsiTreeUtil.getParentOfType(thrown, KtLambdaExpression.class) == lambda)
+                .anyMatch(thrown -> {
+                    if (mentionsAny(thrown, keepers)) return true;
+                    KtIfExpression guard = PsiTreeUtil.getParentOfType(thrown, KtIfExpression.class);
+                    return guard != null && guard.getTextOffset() >= end && guard.getCondition() != null
+                            && mentionsAny(guard.getCondition(), keepers);
+                });
+    }
+
+    private static boolean mentionsAny(PsiElement element, Set<String> names) {
+        if (element instanceof KtNameReferenceExpression self && names.contains(self.getReferencedName())) return true;
+        return PsiTreeUtil.findChildrenOfType(element, KtNameReferenceExpression.class).stream()
+                .anyMatch(reference -> names.contains(reference.getReferencedName()));
+    }
+
+    private static final Set<String> RELEASE_METHODS = Set.of("close", "disconnect", "dispose");
+
+    /** True when the protected block only closes a resource: {@code try { transport?.close() } catch (...) { }}. */
+    private static boolean guardsOnlyRelease(KtCatchClause clause) {
+        if (!(clause.getParent() instanceof KtTryExpression guarded)) return false;
+        var statements = guarded.getTryBlock().getStatements();
+        return !statements.isEmpty() && statements.stream().allMatch(statement ->
+                (statement instanceof KtQualifiedExpression qualified ? qualified.getSelectorExpression() : statement)
+                        instanceof KtCallExpression call && RELEASE_METHODS.contains(methodName(call)));
     }
 
     private static final Set<String> IGNORED_EXCEPTION_NAMES = Set.of("ignore", "ignored");
@@ -584,8 +698,63 @@ public final class KotlinParserProjectAnalyzer implements ProjectAnalyzer {
         return new InvocationEvidence(location, scope, receiverType, methodName,
                 invocationArguments(call),
                 resultUsage(call), false, resourceManaged(call), assignedVariable(call),
-                hasAncestor(call, KtFinallySection.class), hasAncestor(call, KtLoopExpression.class),
-                loggerReceiver, argumentTypes, isLambdaValue(call));
+                hasAncestor(call, KtFinallySection.class), insideLoop(call),
+                loggerReceiver, argumentTypes, isLambdaValue(call)).withAssignedType(declaredTypeOfTarget(call));
+    }
+
+    /** The type written on the property the result goes to; empty when Kotlin infers it. */
+    private static String declaredTypeOfTarget(KtCallExpression call) {
+        PsiElement current = call;
+        while (current.getParent() instanceof KtQualifiedExpression qualified
+                && qualified.getSelectorExpression() == current) {
+            current = (PsiElement) qualified;
+        }
+        return current.getParent() instanceof KtProperty property && property.getInitializer() == current
+                && property.getTypeReference() != null
+                ? qualified(property.getTypeReference().getTypeText(), call.getContainingKtFile()) : "";
+    }
+
+    /** The type with its package when an explicit import of the file names it, otherwise as written. */
+    private static String qualified(String type, KtFile file) {
+        String simple = type.replace("?", "");
+        return file.getImportDirectives().stream().map(directive -> directive.getImportedFqName())
+                .filter(Objects::nonNull).filter(name -> name.shortName().asString().equals(simple))
+                .map(Object::toString).findFirst().orElse(type);
+    }
+
+    /**
+     * True when the call repeats per iteration of a loop. The source of a {@code for}, and a call on a path that then
+     * throws, returns or breaks out, run at most once.
+     */
+    private static boolean insideLoop(KtCallExpression call) {
+        boolean leaves = false;
+        PsiElement current = call;
+        while (current.getParent() != null) {
+            PsiElement parent = current.getParent();
+            if (parent instanceof KtNamedFunction) return false;
+            if (parent instanceof KtLoopExpression loop) {
+                if (!(loop instanceof KtForExpression each && each.getLoopRange() != null
+                        && PsiTreeUtil.isAncestor(each.getLoopRange(), call, false))) {
+                    if (!leaves) return true;
+                    leaves = false;
+                }
+            } else if (parent instanceof KtLambdaExpression
+                    || parent instanceof KtTryExpression guarded && guarded.getTryBlock() == current
+                            && !guarded.getCatchClauses().isEmpty()) {
+                leaves = false; // the lambda or the handler decides what happens next
+            }
+            leaves |= isJump(parent);
+            if (parent instanceof KtBlockExpression block && !block.getStatements().isEmpty()) {
+                leaves |= isJump(block.getStatements().get(block.getStatements().size() - 1));
+            }
+            current = parent;
+        }
+        return false;
+    }
+
+    private static boolean isJump(PsiElement element) {
+        return element instanceof KtThrowExpression || element instanceof KtBreakExpression
+                || element instanceof KtReturnExpression;
     }
 
     /**
@@ -655,6 +824,15 @@ public final class KotlinParserProjectAnalyzer implements ProjectAnalyzer {
         return "";
     }
 
+    /** The if, when or try expression a block is a branch of, whose value is the last expression of that block. */
+    private static PsiElement expressionOfBranch(KtBlockExpression block) {
+        PsiElement owner = block.getParent();
+        if (owner instanceof KtTryExpression) return owner;
+        if (owner instanceof KtCatchClause || owner instanceof KtWhenEntry) return owner.getParent();
+        return owner != null && owner.getParent() instanceof KtIfExpression conditional
+                && (conditional.getThen() == block || conditional.getElse() == block) ? conditional : null;
+    }
+
     private static InvocationResultUsage resultUsage(KtCallExpression call) {
         PsiElement current = call;
         while (current.getParent() != null) {
@@ -687,7 +865,12 @@ public final class KotlinParserProjectAnalyzer implements ProjectAnalyzer {
                 return InvocationResultUsage.RETURNED;
             }
             if (parent instanceof KtBlockExpression block && block.getStatements().contains(current)) {
-                return InvocationResultUsage.IGNORED;
+                PsiElement branching = expressionOfBranch(block);
+                boolean value = branching != null
+                        && block.getStatements().get(block.getStatements().size() - 1) == current;
+                if (!value) return InvocationResultUsage.IGNORED;
+                current = branching; // val saved = if (ok) { save() } else { ... }: what the whole expression becomes
+                continue;
             }
             if (!(parent instanceof KtExpression)) break;
             current = parent;

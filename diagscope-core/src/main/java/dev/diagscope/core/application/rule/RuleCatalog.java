@@ -132,23 +132,26 @@ public final class RuleCatalog {
                 "Exception caught and ignored",
                 "exception-handling", Severity.ERROR, ALL_LANGUAGES,
                 "Any Java or Kotlin application",
-                "An exception is caught in a block that does nothing with it: no log, no rethrow, no"
-                        + " recovery action recorded.",
-                "The failure disappears at this line. The caller keeps running as if the operation"
-                        + " succeeded, and no trace of the original error reaches logs or traces.",
-                "The catch block body is empty (or only contains comments) and carries no DiagScope"
-                        + " suppression.");
+                "An exception is caught in a block that does nothing with it: no log, no rethrow, no recovery "
+                        + "action recorded.",
+                "The failure disappears at this line. The caller keeps running as if the operation succeeded, "
+                        + "and no trace of the original error reaches logs or traces.",
+                "The catch block body is empty (or only contains comments) and carries no DiagScope "
+                        + "suppression. Confidence is MEDIUM when the exception names an expected condition (NotFound, "
+                        + "AlreadyExists, a failed parse) or the protected block only closes a resource, HIGH otherwise.");
 
         put(catalog, SilentFailureConversionRule.ID,
                 "Failure converted into a normal value",
                 "exception-handling", Severity.ERROR, ALL_LANGUAGES,
                 "Any Java or Kotlin application",
-                "An exception is caught and turned into a benign result such as null, an empty"
-                        + " collection, false, or a default value.",
-                "Downstream code cannot distinguish 'no data' from 'the call failed', so the incident"
-                        + " surfaces later as wrong data instead of as an error.",
-                "The catch block returns a constant or empty value and never logs, rethrows, or"
-                        + " records the cause.");
+                "An exception is caught and turned into a benign result such as null, an empty collection, "
+                        + "false, or a default value.",
+                "Downstream code cannot distinguish 'no data' from 'the call failed', so the incident surfaces "
+                        + "later as wrong data instead of as an error.",
+                "The catch block returns a constant or empty value and never logs, rethrows, records the cause "
+                        + "or counts a metric. Not reported: 'not found' exceptions, a handler that restores the "
+                        + "interrupt flag, and a failure returned as a value (Mono.error). Confidence is HIGH only when "
+                        + "the result is a constant and the exception does not name an expected condition.");
 
         put(catalog, CauseLostOnRethrowRule.ID,
                 "Exception rethrown without its cause",
@@ -198,12 +201,11 @@ public final class RuleCatalog {
                 "Failure logged without the exception",
                 "logging", Severity.WARNING, ALL_LANGUAGES,
                 "Any application with SLF4J or Logback",
-                "An error or warning is logged in a method that handles exceptions, but the throwable"
-                        + " is not passed to the logger.",
-                "The log line states that something failed and gives no stack trace or cause, so the"
-                        + " investigation restarts from zero.",
-                "A logger error/warn call whose arguments do not reference the caught exception, in a"
-                        + " method that contains catch blocks.");
+                "An error or warning is logged in a catch block, but the throwable is not passed to the logger.",
+                "The log line states that something failed and gives no stack trace or cause, so the "
+                        + "investigation restarts from zero.",
+                "A logger error/warn call whose arguments do not reference the caught exception, inside a catch "
+                        + "block.");
 
         put(catalog, GenericExceptionMessageRule.ID,
                 "Failure message without context",
@@ -375,9 +377,10 @@ public final class RuleCatalog {
                 "scheduling", Severity.ERROR, ALL_LANGUAGES,
                 "Spring @Scheduled or Quarkus @Scheduled",
                 "A @Scheduled method catches an exception and neither logs nor rethrows it.",
-                "The job keeps its green schedule while doing nothing useful; the outage is only"
-                        + " noticed through missing downstream data.",
-                "A catch block in a @Scheduled method with no log and no rethrow.");
+                "The job keeps its green schedule while doing nothing useful; the outage is only noticed "
+                        + "through missing downstream data.",
+                "A catch block in a @Scheduled method with no log, no rethrow and no use of the exception. "
+                        + "Confidence is HIGH for an empty handler, MEDIUM for one that does something else.");
 
         put(catalog, RetryWithoutDiagnosticsRule.ID,
                 "Retry without diagnostics",
@@ -403,12 +406,12 @@ public final class RuleCatalog {
                 "Advice bypassed by self-invocation",
                 "aop", Severity.WARNING, ALL_LANGUAGES,
                 "Spring AOP proxy-based applications",
-                "An annotated method is called through this, so the call does not go through the"
-                        + " Spring proxy.",
-                "Transactions, retries, caching, or observability advice attached to that method never"
-                        + " run, so the guarantees the annotation promises are silently absent.",
-                "An internal call on this to a method matched by an advice pointcut or a proxied"
-                        + " annotation.");
+                "An annotated method is called through this, so the call does not go through the Spring proxy.",
+                "Transactions, retries, caching, or observability advice attached to that method never run, so "
+                        + "the guarantees the annotation promises are silently absent.",
+                "An internal call on this to a method matched by an advice pointcut or a proxied annotation. A "
+                        + "@Transactional callee is not reported when the caller already runs in a transaction it can "
+                        + "join with the same rollback rules, because the bypassed proxy would have changed nothing.");
 
         put(catalog, NonProxyableAdviceTargetRule.ID,
                 "Advice cannot apply to this method",
@@ -438,12 +441,12 @@ public final class RuleCatalog {
                 "Transaction rollback suppressed",
                 "transactions", Severity.ERROR, ALL_LANGUAGES,
                 "Spring @Transactional",
-                "An exception inside a @Transactional method is caught and not rethrown or marked"
-                        + " rollback-only.",
-                "The transaction commits partial work: the database ends in a state the code never"
-                        + " intended, and no error is reported to the caller.",
-                "A catch block in a transactional method with no rethrow and no"
-                        + " setRollbackOnly() call.");
+                "An exception inside a @Transactional method is caught and not rethrown or marked rollback-only.",
+                "The transaction commits partial work: the database ends in a state the code never intended, "
+                        + "and no error is reported to the caller.",
+                "A catch block in a transactional method with no rethrow and no setRollbackOnly() call. Not "
+                        + "reported: a read-only transaction, a handler that calls a helper which always throws, "
+                        + "exceptions collected and thrown at the end of the method, and 'no row' exceptions.");
 
         put(catalog, TransactionalPropagationMismatchRule.ID,
                 "Transaction boundary does not exist",
@@ -461,12 +464,13 @@ public final class RuleCatalog {
                 "JDBC resource not closed",
                 "database", Severity.ERROR, ALL_LANGUAGES,
                 "Spring JDBC or plain JDBC",
-                "A Connection, Statement, PreparedStatement, or ResultSet is acquired outside"
-                        + " try-with-resources and never closed.",
-                "Pool exhaustion appears far from this code, as timeouts in unrelated requests, which"
-                        + " makes the real cause very hard to find.",
-                "The resource acquisition is not a try-with-resources binding and no close() call was"
-                        + " found for it in the method.");
+                "A Connection, Statement, PreparedStatement, or ResultSet is acquired outside "
+                        + "try-with-resources and never closed.",
+                "Pool exhaustion appears far from this code, as timeouts in unrelated requests, which makes the "
+                        + "real cause very hard to find.",
+                "The resource acquisition is not a try-with-resources binding and no close() call was found for "
+                        + "it in the method. Not reported: a variable declared with a type that is not from java.sql, and "
+                        + "a resource that is returned (also by a lambda) or stored somewhere that outlives the method.");
 
         put(catalog, DatabaseResourceCloseNotGuardedRule.ID,
                 "Resource closed only on the happy path",
@@ -564,13 +568,14 @@ public final class RuleCatalog {
                 "performance", Severity.WARNING, ALL_LANGUAGES,
                 "Spring Data, JPA / Hibernate, JdbcTemplate, Micronaut Data, or any DAO layer",
                 "A repository or persistence method is called inside a loop body.",
-                "One outer query returns N records, then the loop fires one additional query per"
-                        + " record. The total number of queries grows linearly with the data set,"
-                        + " overwhelming the database at scale and inflating response latency.",
-                "An invocation of a Spring Data finder, JPA EntityManager operation, or"
-                        + " JdbcTemplate query method whose insideLoop flag is true.",
-                "The rule uses method name patterns and receiver type heuristics; it may flag"
-                        + " calls that are intentionally batched or cached at a lower layer.");
+                "One outer query returns N records, then the loop fires one additional query per record. The "
+                        + "total number of queries grows linearly with the data set, overwhelming the database at scale "
+                        + "and inflating response latency.",
+                "An invocation of a Spring Data finder, JPA EntityManager operation, or JdbcTemplate query "
+                        + "method that runs once per iteration. The source of a for-each and a call on a path that then "
+                        + "leaves the loop run once and are not reported.",
+                "The rule uses method name patterns and receiver type heuristics; it may flag calls that are "
+                        + "intentionally batched or cached at a lower layer.");
 
         // ── Maintainability ──────────────────────────────────────────────────
         put(catalog, ExcessiveMethodParametersRule.ID,
@@ -717,18 +722,16 @@ public final class RuleCatalog {
                 "InterruptedException caught without restoring the interrupt flag",
                 "exception-handling", Severity.ERROR, ALL_LANGUAGES,
                 "Any Java or Kotlin application using thread pools or blocking operations",
-                "An InterruptedException is caught but Thread.currentThread().interrupt() is"
-                        + " not called, and the exception is not rethrown.",
-                "The JVM thread-interrupted flag is permanently cleared. Executor frameworks,"
-                        + " shutdown hooks, and test runners that rely on interruption to stop"
-                        + " threads can no longer do so. The thread runs indefinitely with no"
-                        + " signal that the interrupt was consumed.",
-                "A catch block whose declared exception type contains InterruptedException,"
-                        + " where the block neither rethrows nor contains a call to"
-                        + " Thread.currentThread().interrupt().",
-                "The rule checks for interrupt() anywhere in the method body, not specifically"
-                        + " inside the catch block. A re-interrupt in a finally block or a"
-                        + " different catch arm will suppress the finding.");
+                "An InterruptedException is caught but Thread.currentThread().interrupt() is not called, and "
+                        + "the exception is not rethrown.",
+                "The JVM thread-interrupted flag is permanently cleared. Executor frameworks, shutdown hooks, "
+                        + "and test runners that rely on interruption to stop threads can no longer do so. The thread "
+                        + "runs indefinitely with no signal that the interrupt was consumed.",
+                "A catch block that declares InterruptedException itself (not a type that merely ends in that "
+                        + "name), where the block neither rethrows nor contains a call to "
+                        + "Thread.currentThread().interrupt().",
+                "The rule checks for interrupt() anywhere in the method body, not specifically inside the catch "
+                        + "block. A re-interrupt in a finally block or a different catch arm will suppress the finding.");
 
         // ── Concurrency: CompletableFuture ────────────────────────────────────
         put(catalog, CompletableFutureExceptionNotHandledRule.ID,
@@ -825,19 +828,17 @@ public final class RuleCatalog {
                 "Span started but not closed on all paths",
                 "observability", Severity.ERROR, ALL_LANGUAGES,
                 "OpenTelemetry, Micrometer Tracing, Zipkin Brave, or any tracer API",
-                "A tracing span is started but its end() (or finish()) call is not guarded by a"
-                        + " finally block, leaving the span open on exception paths.",
-                "An unclosed span leaks in the tracer's in-memory buffer. Under Zipkin/Jaeger"
-                        + " it may never be exported, or exports with a nonsensical duration."
-                        + " Under high traffic, leaked spans exhaust the export buffer and cause"
-                        + " span drops across all operations, not just the affected one.",
-                "A span-start invocation (startSpan, start, buildAndStart) on a tracer-like"
-                        + " receiver, where no corresponding span-end invocation (end, finish)"
-                        + " is found inside a finally block or try-with-resources in the same"
-                        + " method.",
-                "If the span is stored in a field or handed to another method responsible for"
-                        + " closing it, this rule produces a false positive. If try-with-resources"
-                        + " on the Scope wraps the span, the resource-managed flag suppresses it.");
+                "A tracing span is started but its end() (or finish()) call is not guarded by a finally block, "
+                        + "leaving the span open on exception paths.",
+                "An unclosed span leaks in the tracer's in-memory buffer. Under Zipkin/Jaeger it may never be "
+                        + "exported, or exports with a nonsensical duration. Under high traffic, leaked spans exhaust the "
+                        + "export buffer and cause span drops across all operations, not just the affected one.",
+                "A span-start invocation (startSpan, start, buildAndStart) on a tracer-like receiver, where no "
+                        + "corresponding span-end invocation (end, finish) is found inside a finally block or "
+                        + "try-with-resources in the same method.",
+                "A span kept in a field, or in Brave's ThreadLocalSpan, is not reported; one handed to another "
+                        + "method that closes it is a false positive. If try-with-resources on the Scope wraps the span, "
+                        + "the resource-managed flag suppresses it.");
 
         // ── Kafka: dead-letter topic ──────────────────────────────────────────
         put(catalog, KafkaDeadLetterNotConfiguredRule.ID,
@@ -2460,16 +2461,14 @@ public final class RuleCatalog {
                 "ObjectInputStream without an ObjectInputFilter",
                 "security", Severity.ERROR, ALL_LANGUAGES,
                 "Any code that reads Java-serialized data",
-                "An ObjectInputStream is constructed and no ObjectInputFilter is set in the same"
-                        + " method.",
-                "Java deserialization instantiates whatever class the byte stream names and runs its"
-                        + " readObject logic. With a gadget class on the classpath, untrusted input becomes"
-                        + " remote code execution.",
-                "A constructor call to ObjectInputStream in a method that calls none of"
-                        + " setObjectInputFilter, createFilter or setSerialFilter.",
-                "A JVM-wide filter (-Djdk.serialFilter or ObjectInputFilter.Config.setSerialFilter at"
-                        + " startup) or one installed by a helper is not visible, so those programs are false"
-                        + " positives.");
+                "An ObjectInputStream is constructed and no ObjectInputFilter is set in the same method.",
+                "Java deserialization instantiates whatever class the byte stream names and runs its readObject "
+                        + "logic. With a gadget class on the classpath, untrusted input becomes remote code execution.",
+                "A constructor call to ObjectInputStream in a method that calls none of setObjectInputFilter, "
+                        + "createFilter or setSerialFilter. A method that also writes an ObjectOutputStream is a deep "
+                        + "copy and is not reported.",
+                "A JVM-wide filter (-Djdk.serialFilter or ObjectInputFilter.Config.setSerialFilter at startup) "
+                        + "or one installed by a helper is not visible, so those programs are false positives.");
 
         put(catalog, XmlExternalEntityRiskRule.ID,
                 "XML parser factory without external entity protection (XXE)",

@@ -39,6 +39,11 @@ public final class DatabaseResourceCloseNotGuardedRule implements DiagnosticRule
                         || invocation.resultUsage() != InvocationResultUsage.ASSIGNED) {
                     continue;
                 }
+                // A field outlives the method, so the close seen here belongs to the previous connection.
+                if (invocation.assignedToField()
+                        || DatabaseResources.handedOver(method, invocation.assignedTo())) {
+                    continue;
+                }
                 String kind = resourceKind(invocation);
                 if (kind == null) {
                     continue;

@@ -25,7 +25,7 @@ public final class DiagnosticCoverageService implements ScanProjectUseCase {
         long totalStart = System.nanoTime();
 
         long analysisStart = System.nanoTime();
-        var project = projectAnalyzer.analyze(request.projectDirectory(), request.options());
+        var project = ThrowingHelpers.link(projectAnalyzer.analyze(request.projectDirectory(), request.options()));
         long projectAnalysisNanos = System.nanoTime() - analysisStart;
 
         long flowStart = System.nanoTime();

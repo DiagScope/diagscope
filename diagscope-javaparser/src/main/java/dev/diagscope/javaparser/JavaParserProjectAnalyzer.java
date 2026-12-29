@@ -28,12 +28,22 @@ import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.expr.NormalAnnotationExpr;
 import com.github.javaparser.ast.expr.SingleMemberAnnotationExpr;
 import com.github.javaparser.ast.expr.StringLiteralExpr;
+import com.github.javaparser.ast.expr.SwitchExpr;
 import com.github.javaparser.ast.stmt.BlockStmt;
+import com.github.javaparser.ast.stmt.BreakStmt;
 import com.github.javaparser.ast.stmt.CatchClause;
+import com.github.javaparser.ast.stmt.DoStmt;
 import com.github.javaparser.ast.stmt.ExpressionStmt;
+import com.github.javaparser.ast.stmt.ForEachStmt;
+import com.github.javaparser.ast.stmt.ForStmt;
+import com.github.javaparser.ast.stmt.IfStmt;
 import com.github.javaparser.ast.stmt.ReturnStmt;
+import com.github.javaparser.ast.stmt.Statement;
+import com.github.javaparser.ast.stmt.SwitchEntry;
+import com.github.javaparser.ast.stmt.SwitchStmt;
 import com.github.javaparser.ast.stmt.ThrowStmt;
 import com.github.javaparser.ast.stmt.TryStmt;
+import com.github.javaparser.ast.stmt.WhileStmt;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ClassLoaderTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver;
@@ -536,6 +546,18 @@ public final class JavaParserProjectAnalyzer implements ProjectAnalyzer {
                     .collect(java.util.stream.Collectors.joining(",")))));
         }
         parameterAnnotationsOf(method).ifPresent(annotations::add);
+        if (alwaysThrows(method)) {
+            annotations.add(new AnnotationDescriptor(MethodModel.ALWAYS_THROWS_ANNOTATION, Map.of()));
+        }
+        String returnedNames = method.findAll(ReturnStmt.class).stream()
+                .filter(statement -> belongsToMethod(statement, method))
+                .flatMap(statement -> statement.getExpression().stream())
+                .filter(NameExpr.class::isInstance).map(Node::toString)
+                .distinct().sorted().collect(java.util.stream.Collectors.joining(","));
+        if (!returnedNames.isEmpty()) {
+            annotations.add(new AnnotationDescriptor(MethodModel.RETURNED_NAMES_ANNOTATION,
+                    Map.of("names", returnedNames)));
+        }
         annotations.add(new AnnotationDescriptor(MethodModel.CYCLOMATIC_ANNOTATION,
                 Map.of("value", Integer.toString(cyclomaticComplexity(method)))));
         var nullChecked = nullCheckedNames(method);
@@ -556,6 +578,30 @@ public final class JavaParserProjectAnalyzer implements ProjectAnalyzer {
         }
         return byIndex.isEmpty() ? Optional.empty()
                 : Optional.of(new AnnotationDescriptor(MethodModel.PARAMETER_ANNOTATIONS, byIndex));
+    }
+
+    /** True when no path of the method returns: it has no {@code return} and its last statement always throws. */
+    private static boolean alwaysThrows(MethodDeclaration method) {
+        return method.getBody().filter(JavaParserProjectAnalyzer::endsInThrow).isPresent()
+                && method.findAll(ReturnStmt.class).stream().noneMatch(statement ->
+                        belongsToMethod(statement, method) && statement.findAncestor(LambdaExpr.class).isEmpty());
+    }
+
+    private static boolean endsInThrow(Statement statement) {
+        if (statement instanceof ThrowStmt) return true;
+        if (statement instanceof BlockStmt block) {
+            return block.getStatements().getLast().filter(JavaParserProjectAnalyzer::endsInThrow).isPresent();
+        }
+        if (statement instanceof IfStmt conditional) {
+            return endsInThrow(conditional.getThenStmt())
+                    && conditional.getElseStmt().filter(JavaParserProjectAnalyzer::endsInThrow).isPresent();
+        }
+        if (statement instanceof TryStmt guarded) {
+            return guarded.getFinallyBlock().filter(JavaParserProjectAnalyzer::endsInThrow).isPresent()
+                    || endsInThrow(guarded.getTryBlock())
+                            && guarded.getCatchClauses().stream().allMatch(clause -> endsInThrow(clause.getBody()));
+        }
+        return false;
     }
 
     /** McCabe cyclomatic complexity: one path plus one per decision point (lambdas count towards their method). */
@@ -1501,8 +1547,76 @@ public final class JavaParserProjectAnalyzer implements ProjectAnalyzer {
                 preservesCause,
                 stableFailureCode,
                 runsOnOtherThread(clause),
-                losesCauseOnRethrow(body, exceptionVariable)
+                losesCauseOnRethrow(body, exceptionVariable),
+                thrownAfterTheHandler(clause, exceptionVariable),
+                guardsOnlyRelease(clause)
         );
+    }
+
+    private static final Set<String> COLLECTING_METHODS = Set.of(
+            "add", "addAll", "addFirst", "addLast", "offer", "put", "set", "accept", "addSuppressed");
+
+    /**
+     * True when the handler keeps the exception in a variable and the method throws because of that variable further
+     * down: {@code errors.add(e)} in a loop, then {@code if (!errors.isEmpty()) throw new JobException(errors)}.
+     */
+    private static boolean thrownAfterTheHandler(CatchClause clause, String exceptionVariable) {
+        var keepers = new LinkedHashSet<String>();
+        for (var call : clause.getBody().findAll(MethodCallExpr.class)) {
+            boolean collects = COLLECTING_METHODS.contains(call.getNameAsString()) && call.getArguments().stream()
+                    .anyMatch(argument -> isName(argument, exceptionVariable));
+            if (collects) call.getScope().filter(NameExpr.class::isInstance).ifPresent(kept -> keepers.add(kept.toString()));
+        }
+        for (var assignment : clause.getBody().findAll(AssignExpr.class)) {
+            if (isName(assignment.getValue(), exceptionVariable) && assignment.getTarget() instanceof NameExpr kept) {
+                keepers.add(kept.getNameAsString());
+            }
+        }
+        if (keepers.isEmpty()) return false;
+        var lambda = clause.findAncestor(LambdaExpr.class);
+        return clause.findAncestor(MethodDeclaration.class).stream()
+                .flatMap(method -> method.findAll(ThrowStmt.class).stream())
+                .filter(statement -> startsAfter(statement, clause)
+                        && statement.findAncestor(LambdaExpr.class).equals(lambda))
+                .anyMatch(statement -> mentionsAny(statement, keepers) || statement.findAncestor(IfStmt.class)
+                        .filter(guard -> startsAfter(guard, clause) && mentionsAny(guard.getCondition(), keepers))
+                        .isPresent());
+    }
+
+    private static boolean isName(Expression expression, String name) {
+        return expression instanceof NameExpr reference && name.equals(reference.getNameAsString());
+    }
+
+    private static boolean mentionsAny(Node node, Set<String> names) {
+        return node.findAll(NameExpr.class).stream().anyMatch(name -> names.contains(name.getNameAsString()));
+    }
+
+    private static boolean startsAfter(Node node, Node earlier) {
+        return node.getBegin().isPresent() && earlier.getEnd().isPresent()
+                && node.getBegin().orElseThrow().isAfter(earlier.getEnd().orElseThrow());
+    }
+
+    private static final Set<String> RELEASE_METHODS = Set.of("close", "disconnect", "dispose");
+
+    /** True when the protected block only closes a resource: {@code try { transport.close(); } catch (...) { }}. */
+    private static boolean guardsOnlyRelease(CatchClause clause) {
+        return clause.getParentNode().filter(TryStmt.class::isInstance).map(TryStmt.class::cast)
+                .filter(guarded -> guarded.getResources().isEmpty() && !guarded.getTryBlock().getStatements().isEmpty())
+                .filter(guarded -> guarded.getTryBlock().getStatements().stream()
+                        .allMatch(JavaParserProjectAnalyzer::onlyReleases))
+                .isPresent();
+    }
+
+    private static boolean onlyReleases(Statement statement) {
+        if (statement instanceof IfStmt conditional) {
+            return conditional.getElseStmt().isEmpty() && onlyReleases(conditional.getThenStmt());
+        }
+        if (statement instanceof BlockStmt block) {
+            return !block.getStatements().isEmpty()
+                    && block.getStatements().stream().allMatch(JavaParserProjectAnalyzer::onlyReleases);
+        }
+        return statement instanceof ExpressionStmt simple && simple.getExpression() instanceof MethodCallExpr call
+                && RELEASE_METHODS.contains(call.getNameAsString());
     }
 
     private static final Set<String> IGNORED_EXCEPTION_NAMES = Set.of("ignore", "ignored");
@@ -1600,7 +1714,28 @@ public final class JavaParserProjectAnalyzer implements ProjectAnalyzer {
                 isLoggerCall(call, variableTypes, policy),
                 argumentTypes(call, variableTypes, symbolResolutionEnabled),
                 isExpressionLambdaBody(call)
-        );
+        ).withAssignedType(assignedType(call, variableTypes));
+    }
+
+    /** Declared type of the variable the result goes to; empty for {@code var} and when there is no variable. */
+    private static String assignedType(MethodCallExpr call, Map<String, String> variableTypes) {
+        String type = variableTypes.getOrDefault(assignedVariable(call).replaceFirst("^this\\.", ""), "");
+        return "var".equals(type) ? "" : qualified(type, call);
+    }
+
+    /** The type with its package when the imports of the file settle it, otherwise as written. */
+    private static String qualified(String type, Node node) {
+        if (!type.matches("\\w+")) return type;
+        var unit = node.findCompilationUnit().orElse(null);
+        if (unit == null) return type;
+        boolean wildcard = false;
+        for (var declaration : unit.getImports()) {
+            if (declaration.isStatic()) continue;
+            if (declaration.isAsterisk()) wildcard = true;
+            else if (declaration.getName().getIdentifier().equals(type)) return declaration.getNameAsString();
+        }
+        // Without a wildcard import, an unimported type is in the same package (or in java.lang, or nested)
+        return wildcard ? type : unit.getPackageDeclaration().map(name -> name.getNameAsString() + '.').orElse("") + type;
     }
 
     /** True when the call is the whole body of an expression lambda ({@code x -> call(x)}), whose value is returned. */
@@ -1719,23 +1854,45 @@ public final class JavaParserProjectAnalyzer implements ProjectAnalyzer {
         return false;
     }
 
-    /** True when the call runs inside a for/while/do-while body, so it repeats per iteration. */
+    /**
+     * True when the call runs inside a for/while/do-while body and repeats per iteration. Two calls inside the loop
+     * statement do not: the source of a for-each ({@code for (var order : repository.findAll())}), and a call on a
+     * path that then leaves the loop ({@code if (duplicate) { name = repository.find(id); throw ...; }}).
+     */
     private static boolean insideLoop(MethodCallExpr call) {
+        boolean leavesMethod = false;
+        boolean breaks = false;
         Node current = call;
         while (current.getParentNode().isPresent()) {
             Node parent = current.getParentNode().orElseThrow();
-            if (parent instanceof com.github.javaparser.ast.stmt.ForStmt
-                    || parent instanceof com.github.javaparser.ast.stmt.ForEachStmt
-                    || parent instanceof com.github.javaparser.ast.stmt.WhileStmt
-                    || parent instanceof com.github.javaparser.ast.stmt.DoStmt) {
-                return true;
+            if (parent instanceof MethodDeclaration) return false;
+            if (repeats(parent, current)) {
+                if (!leavesMethod && !breaks) return true;
+                breaks = false; // it may still repeat with an outer loop
+            } else if (parent instanceof LambdaExpr) {
+                leavesMethod = false; // a return in a lambda only leaves the lambda
+                breaks = false;
+            } else if (parent instanceof SwitchStmt) {
+                breaks = false; // the break belonged to the switch
+            } else if (parent instanceof TryStmt guarded && !guarded.getCatchClauses().isEmpty()
+                    && guarded.getTryBlock() == current) {
+                leavesMethod = false; // when it fails, the handler may go on to the next iteration: a retry loop
+                breaks = false;
             }
-            if (parent instanceof com.github.javaparser.ast.body.MethodDeclaration) {
-                return false;
-            }
+            Statement last = parent instanceof BlockStmt block ? block.getStatements().getLast().orElse(null) : null;
+            leavesMethod |= parent instanceof ThrowStmt || parent instanceof ReturnStmt
+                    || last instanceof ThrowStmt || last instanceof ReturnStmt;
+            breaks |= last instanceof BreakStmt;
             current = parent;
         }
         return false;
+    }
+
+    /** True when {@code part} is executed again for every iteration of the loop {@code statement}. */
+    private static boolean repeats(Node statement, Node part) {
+        if (statement instanceof ForEachStmt loop) return loop.getIterable() != part;
+        if (statement instanceof ForStmt loop) return loop.getInitialization().stream().noneMatch(init -> init == part);
+        return statement instanceof WhileStmt || statement instanceof DoStmt;
     }
 
     /** Name of the variable the call result is assigned to, empty when the result is not assigned. */
@@ -1764,11 +1921,25 @@ public final class JavaParserProjectAnalyzer implements ProjectAnalyzer {
         return "";
     }
 
+    /**
+     * JavaParser wraps the body of an expression lambda and the right side of a {@code case x ->} in an
+     * {@code ExpressionStmt}, although their value is used: {@code ok -> ok ? save(it) : Mono.empty()}. When the call
+     * itself is the lambda body the value may or may not be used, which {@link #isExpressionLambdaBody} reports.
+     */
+    private static boolean givesItsValueAway(ExpressionStmt statement, boolean isTheCallItself) {
+        Node owner = statement.getParentNode().orElse(null);
+        if (owner instanceof LambdaExpr) return !isTheCallItself;
+        return owner instanceof SwitchEntry entry && entry.getParentNode().orElse(null) instanceof SwitchExpr;
+    }
+
     private static InvocationResultUsage resultUsage(MethodCallExpr call) {
         Node current = call;
         while (current.getParentNode().isPresent()) {
             Node parent = current.getParentNode().orElseThrow();
-            if (parent instanceof ExpressionStmt) return InvocationResultUsage.IGNORED;
+            if (parent instanceof ExpressionStmt statement) {
+                return givesItsValueAway(statement, current == call)
+                        ? InvocationResultUsage.RETURNED : InvocationResultUsage.IGNORED;
+            }
             if (parent instanceof ReturnStmt) return InvocationResultUsage.RETURNED;
             if (parent instanceof VariableDeclarator variable && variable.getInitializer().orElse(null) == current) {
                 return InvocationResultUsage.ASSIGNED;

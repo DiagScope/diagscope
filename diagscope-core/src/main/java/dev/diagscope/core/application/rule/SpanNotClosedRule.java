@@ -54,6 +54,9 @@ public final class SpanNotClosedRule implements DiagnosticRule {
 
             List<InvocationEvidence> starts = spanStartCalls(method.invocations());
             if (starts.isEmpty()) continue;
+            // Brave's ThreadLocalSpan exists to start a span in one callback and finish it in another.
+            if (method.invocations().stream().anyMatch(call ->
+                    RuleSupport.hintText(call).contains("ThreadLocalSpan"))) continue;
 
             boolean hasGuardedEnd = method.invocations().stream()
                     .anyMatch(inv -> isSpanEnd(inv) && (inv.insideFinally() || inv.resourceManaged()));
@@ -69,7 +72,9 @@ public final class SpanNotClosedRule implements DiagnosticRule {
                 if (start.resourceManaged()) continue;
                 // A span that is returned or passed on is closed by whoever receives it.
                 if (start.resultUsage() == InvocationResultUsage.RETURNED
-                        || start.resultUsage() == InvocationResultUsage.USED_AS_ARGUMENT) continue;
+                        || start.resultUsage() == InvocationResultUsage.USED_AS_ARGUMENT
+                        // and one kept in a field is ended by another method of the object
+                        || start.assignedToField()) continue;
 
                 Severity severity = hasUnguardedEnd ? Severity.WARNING : Severity.ERROR;
                 var confidence = Confidence.min(
@@ -119,6 +124,8 @@ public final class SpanNotClosedRule implements DiagnosticRule {
     /** True when the receiver/scope suggests a tracing tracer (span builder or active tracer). */
     private static boolean looksLikeTracer(InvocationEvidence inv) {
         String hint = (RuleSupport.hintText(inv)).toLowerCase(Locale.ROOT);
+        // Anything can be started: otelAppender.start(), scopedServer.start()
+        if ("start".equals(inv.methodName())) return hint.contains("tracer") || hint.contains("span");
         return hint.contains("tracer") || hint.contains("tracing") || hint.contains("otel")
                 || hint.contains("opentelemetry") || hint.contains("brave")
                 || hint.contains("span") || hint.contains("scope");

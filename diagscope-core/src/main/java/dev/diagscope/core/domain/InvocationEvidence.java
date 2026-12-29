@@ -21,6 +21,9 @@ import java.util.Objects;
  *        shared with another thread unless the method hands it out
  * @param assignedToField whether the result is stored in a field or another object's property rather than a
  *        local variable, so the resource outlives the method and "never closed in this method" says nothing
+ * @param assignedType declared type of the variable the result is assigned to, qualified when the imports settle
+ *        its package; empty when the source does not say it ({@code var}, a Kotlin property without a type) or there
+ *        is no variable
  */
 public record InvocationEvidence(
         SourceLocation location,
@@ -38,7 +41,8 @@ public record InvocationEvidence(
         List<String> argumentTypes,
         boolean lastInLambda,
         boolean localReceiver,
-        boolean assignedToField
+        boolean assignedToField,
+        String assignedType
 ) {
     public InvocationEvidence {
         Objects.requireNonNull(location, "location");
@@ -49,6 +53,38 @@ public record InvocationEvidence(
         Objects.requireNonNull(resultUsage, "resultUsage");
         assignedTo = assignedTo == null ? "" : assignedTo;
         argumentTypes = List.copyOf(argumentTypes);
+        assignedType = assignedType == null ? "" : assignedType;
+    }
+
+    public InvocationEvidence(
+            SourceLocation location,
+            String scope,
+            String receiverType,
+            String methodName,
+            List<String> arguments,
+            InvocationResultUsage resultUsage,
+            boolean producerListenerVisible,
+            boolean resourceManaged,
+            String assignedTo,
+            boolean insideFinally,
+            boolean insideLoop,
+            boolean loggerReceiver,
+            List<String> argumentTypes,
+            boolean lastInLambda,
+            boolean localReceiver,
+            boolean assignedToField
+    ) {
+        this(location, scope, receiverType, methodName, arguments, resultUsage, producerListenerVisible,
+                resourceManaged, assignedTo, insideFinally, insideLoop, loggerReceiver, argumentTypes, lastInLambda,
+                localReceiver, assignedToField, "");
+    }
+
+    /** Returns a copy that records the declared type of the variable the result is assigned to. */
+    public InvocationEvidence withAssignedType(String declaredType) {
+        if (declaredType == null || declaredType.equals(assignedType)) return this;
+        return new InvocationEvidence(location, scope, receiverType, methodName, arguments, resultUsage,
+                producerListenerVisible, resourceManaged, assignedTo, insideFinally, insideLoop, loggerReceiver,
+                argumentTypes, lastInLambda, localReceiver, assignedToField, declaredType);
     }
 
     public InvocationEvidence(
@@ -207,7 +243,7 @@ public record InvocationEvidence(
         if (Objects.equals(receiverType, resolvedReceiverType)) return this;
         return new InvocationEvidence(location, scope, resolvedReceiverType, methodName, arguments, resultUsage,
                 producerListenerVisible, resourceManaged, assignedTo, insideFinally, insideLoop, loggerReceiver,
-                argumentTypes, lastInLambda, localReceiver, assignedToField);
+                argumentTypes, lastInLambda, localReceiver, assignedToField, assignedType);
     }
 
     /** Returns a copy that records a syntax-visible {@code ProducerListener} in the same project. */
@@ -216,7 +252,7 @@ public record InvocationEvidence(
                 ? this
                 : new InvocationEvidence(location, scope, receiverType, methodName, arguments, resultUsage,
                         visible, resourceManaged, assignedTo, insideFinally, insideLoop, loggerReceiver,
-                        argumentTypes, lastInLambda, localReceiver, assignedToField);
+                        argumentTypes, lastInLambda, localReceiver, assignedToField, assignedType);
     }
 
     /** The first identifier of the scope: {@code items} in {@code items.stream().filter(...)}; empty when none. */
@@ -239,7 +275,8 @@ public record InvocationEvidence(
                     invocation.receiverType, invocation.methodName, invocation.arguments, invocation.resultUsage,
                     invocation.producerListenerVisible, invocation.resourceManaged, invocation.assignedTo,
                     invocation.insideFinally, invocation.insideLoop, invocation.loggerReceiver,
-                    invocation.argumentTypes, invocation.lastInLambda, true, invocation.assignedToField));
+                    invocation.argumentTypes, invocation.lastInLambda, true, invocation.assignedToField,
+                    invocation.assignedType));
         }
         return List.copyOf(result);
     }
@@ -260,7 +297,8 @@ public record InvocationEvidence(
                     invocation.receiverType, invocation.methodName, invocation.arguments, invocation.resultUsage,
                     invocation.producerListenerVisible, invocation.resourceManaged, invocation.assignedTo,
                     invocation.insideFinally, invocation.insideLoop, invocation.loggerReceiver,
-                    invocation.argumentTypes, invocation.lastInLambda, invocation.localReceiver, true));
+                    invocation.argumentTypes, invocation.lastInLambda, invocation.localReceiver, true,
+                    invocation.assignedType));
         }
         return List.copyOf(result);
     }

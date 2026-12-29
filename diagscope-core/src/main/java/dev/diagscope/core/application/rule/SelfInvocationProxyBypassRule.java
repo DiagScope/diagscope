@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Reports internal calls that bypass the Spring proxy.
@@ -26,6 +27,12 @@ import java.util.Map;
  */
 public final class SelfInvocationProxyBypassRule implements DiagnosticRule {
     public static final String ID = "AOP_SELF_INVOCATION";
+
+    private static final String TRANSACTIONAL = "Transactional";
+    private static final Set<String> OPENS_TRANSACTION = Set.of("REQUIRED", "REQUIRES_NEW", "NESTED", "MANDATORY");
+    private static final Set<String> JOINS_TRANSACTION = Set.of("REQUIRED", "SUPPORTS", "MANDATORY");
+    private static final Set<String> ROLLBACK_RULES =
+            Set.of("rollbackFor", "rollbackForClassName", "noRollbackFor", "noRollbackForClassName");
 
     @Override
     public String id() {
@@ -62,6 +69,10 @@ public final class SelfInvocationProxyBypassRule implements DiagnosticRule {
                     continue;
                 }
 
+                if (joinsCallersTransaction(caller, target.method())) {
+                    continue;
+                }
+
                 Confidence confidence = Confidence.min(confidenceFor(proxy), flowMethod.confidence());
                 var evidence = new LinkedHashMap<String, String>();
                 evidence.put("method", caller.id().displayName());
@@ -81,6 +92,26 @@ public final class SelfInvocationProxyBypassRule implements DiagnosticRule {
             }
         }
         return List.copyOf(findings);
+    }
+
+    /**
+     * True when the bypassed proxy would have changed nothing: the caller already runs in a transaction, and the
+     * callee asks only for one it can join. Spring's reference says that a participating transaction joins the
+     * characteristics of the outer scope, "silently ignoring" its own isolation level, timeout and read-only flag. A
+     * callee with its own rollback rules, or with a propagation that needs its own boundary, does lose something.
+     */
+    private static boolean joinsCallersTransaction(MethodModel caller, MethodModel callee) {
+        if (!Set.of(TRANSACTIONAL).equals(callee.proxy().proxiedAnnotations())
+                || !callee.proxy().matchingAdvice().isEmpty()
+                || !caller.annotations().contains(TRANSACTIONAL)) {
+            return false;
+        }
+        boolean callerOpensTransaction = OPENS_TRANSACTION.contains(
+                caller.normalizedAnnotationAttribute(TRANSACTIONAL, "propagation").orElse("REQUIRED"));
+        boolean calleeJoins = JOINS_TRANSACTION.contains(
+                callee.normalizedAnnotationAttribute(TRANSACTIONAL, "propagation").orElse("REQUIRED"));
+        return callerOpensTransaction && calleeJoins && ROLLBACK_RULES.stream().allMatch(rule ->
+                callee.annotationAttribute(TRANSACTIONAL, rule).equals(caller.annotationAttribute(TRANSACTIONAL, rule)));
     }
 
     /**

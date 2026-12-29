@@ -193,6 +193,49 @@ and Swagger's) stopped the whole scan with `duplicate element`, and a rule that 
 Not reviewed in this round: `SILENT_FAILURE_CONVERSION` (88), `DUPLICATE_DIAGNOSTIC_SIGNAL` (328), `LOG_WITHOUT_THROWABLE`
 (276) and the style rules, which are WARNING or INFO and do not gate.
 
+## Third calibration round: projects the rules had never seen
+
+The first two rounds tuned the rules on 16 projects and then measured them on the same 16. This round scanned projects
+that no rule had been adjusted for, read the findings an assistant is blocked on (ERROR with HIGH confidence, the default
+of the `init-agent` hook), fixed the causes, and took **new** projects for the next measurement. All scans used the
+entrypoints of the hook.
+
+| Set | Projects | Blocking findings, 0.1.8 | Blocking findings, 0.1.9 |
+| --- | --- | ---: | ---: |
+| A | Apollo, Halo, Conductor, Spring Cloud Data Flow, Fineract | 171 | 56 |
+| B | Nacos, Genie, litemall, Kill Bill, PiggyMetrics, Zipkin | 184 | 89 |
+| C | ShenYu, Microcks, DolphinScheduler | 111 | 34 |
+| D | InLong, ReportPortal service-api | 175 | 130 |
+| | The 16 projects of the earlier rounds | 234 | 164 |
+
+In 0.1.8 at least 46 of the 171 findings of set A stated something false (27%). Set D was scanned with every fix but the
+last four below: the 29 findings outside the exception rules were all read and 11 were false; of the 107 in the exception
+rules 40 were read and 3 were false. That estimates about 14% false. The last fixes came from that reading and have **not** been
+measured on a fifth set. "False" means that the message is wrong about the code; whether a true finding deserves a change
+is a separate question, and for `SILENT_CATCH` and `SILENT_FAILURE_CONVERSION` the answer was often no.
+
+| Rule | What the code showed | Change |
+| --- | --- | --- |
+| `REACTIVE_RESULT_DISCARDED` | 22 of 23: `x -> ok ? a() : b()` and `case 1 -> a()`. JavaParser wraps both in an expression statement, so a value that is returned looked discarded. In Kotlin the same happened to the last expression of an `if`, `when` or `try` block | Both parsers follow the value out |
+| `TX_ROLLBACK_SUPPRESSED` | 140 of Fineract's 169: the handler calls a helper of which every path throws, and the `return` after it is unreachable. Others collect the exceptions and throw at the end, read "no row" as an answer, or run in a read-only transaction | The parsers mark methods that always throw (`AlwaysThrows`) and `ThrowingHelpers` follows the call; `CatchEvidence.propagatesElsewhere`; `NoResultException` "is not automatically marked for rollback" (its Javadoc); `readOnly = true` skipped |
+| `AOP_SELF_INVOCATION` | About 143 of 151 `@Transactional` findings: the caller already runs in a transaction. A participating transaction joins the outer scope's characteristics (Spring reference, transaction propagation), so the bypassed proxy would have changed nothing | Skipped unless the callee has other rollback rules or needs its own boundary |
+| `JDBC_RESOURCE_NOT_CLOSED` | Any `getConnection()`: Pinecone's `Index`, `HttpURLConnection`, Nacos's own `Connection`. Also a statement that a `PreparedStatementCreator` lambda returns, and a connection stored in a map | The declared type is read, with its import; a returned or stored resource is not a leak of the method. MEDIUM when neither the receiver nor the variable has a visible type |
+| `SILENT_CATCH`, `SILENT_FAILURE_CONVERSION` | `NotFoundException` to `null`, a restored interrupt flag, `Mono.error(...)`, `AlreadyExists` on a concurrent insert, a failed `close()` during cleanup | "Not found" and failures returned as values are answers. HIGH only when the exception does not name an expected condition: `catch (Exception e) { return null; }` and `catch (PaymentException e) { }` stay HIGH |
+| `LOG_WITHOUT_THROWABLE` | 193 of the removed findings: `log.warn("Channel is closed already")` in a method that has a `catch` somewhere else | Only inside the handler |
+| `N_PLUS_ONE_QUERY_RISK`, `STRING_FORMAT_IN_LOOP` | The query that feeds the loop (`for (var o : repository.findAll())`), and calls on a path that then throws, returns or breaks | `insideLoop` means once per iteration |
+| `TRANSACTIONAL_EVENT_LISTENER_MISSING_PHASE` | ERROR for `@Async @TransactionalEventListener`, which is what Spring Modulith's `@ApplicationModuleListener` declares | Always INFO; text rewritten |
+| `OBJECT_INPUT_STREAM_RISK` | Deep copies that read back the bytes they have just written | Skipped |
+| `INTERRUPTED_EXCEPTION_SWALLOWED` | Spring Batch's `JobInterruptedException`; helpers such as `rethrowInterruptedException(e)` | Exact type; helpers recognized by name |
+| `SECRET_IN_STRING_LITERAL` | `setPassword("[PROTECTED]")`, `"{noop}"`, `resolveUserCredential("NAME")`, `token_type=bearer`, `"max_tokens"` | Markers, lookups and names about a credential skipped |
+| `SPAN_NOT_CLOSED`, `DB_RESOURCE_CLOSE_NOT_GUARDED`, `LOCK_NOT_RELEASED`, `SCHEDULED_TASK_SWALLOWS_FAILURE` | A Log4j appender named `otelAppender`, Brave's `ThreadLocalSpan`, connections kept in fields, a method that only locks, a heartbeat that drops the dead client | Narrowed |
+
+The fingerprint of a finding could also change between two scans of the same code: a method's annotations were kept in a
+`Set.copyOf`, which iterates in an order that depends on the JVM run, and `TIMED_ON_PRIVATE_METHOD` and
+`SCHEDULED_NO_INITIAL_DELAY` put that order into their evidence. They are sorted in `MethodModel` now.
+
+One finding shows why the rules are worth keeping: after the fix the only `REACTIVE_RESULT_DISCARDED` left at HIGH in set A is
+`interval.unsubscribeOn(scheduler);` in Conductor's `JetStreamObservableQueue.stop()`, a statement without any effect.
+
 ## What `PUBLIC_METHOD` adds on the calibration corpus (hook noise)
 
 The `init-agent` hook scans with `PUBLIC_METHOD` among the entrypoints, so code no endpoint reaches is checked. Each

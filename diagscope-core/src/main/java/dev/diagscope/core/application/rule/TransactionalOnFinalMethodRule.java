@@ -81,6 +81,7 @@ public final class TransactionalOnFinalMethodRule implements ProjectRule {
         // Find which proxy annotations are present
         List<String> proxyAnnotationsPresent = PROXY_ANNOTATIONS.stream()
                 .filter(method.annotations()::contains)
+                .sorted() // the iteration order of a Set.of changes between JVM runs
                 .toList();
         if (proxyAnnotationsPresent.isEmpty()) return;
 

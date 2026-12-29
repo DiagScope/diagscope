@@ -1,5 +1,6 @@
 package dev.diagscope.core.application.rule;
 
+import dev.diagscope.core.domain.CatchEvidence;
 import dev.diagscope.core.domain.InvocationEvidence;
 import dev.diagscope.core.domain.MethodModel;
 
@@ -44,6 +45,21 @@ public final class DiagnosticSignals {
             "distributionSummary", "newCounter", "newTimer");
 
     private DiagnosticSignals() {
+    }
+
+    /**
+     * Exceptions whose name already states the condition the handler expected. Anything else hides more than its
+     * author had in mind: {@code Exception} and {@code IOException} obviously, but also a {@code PaymentException}.
+     */
+    private static final Pattern EXPECTED_CONDITION = Pattern.compile(
+            "(NumberFormat|DateTimeParse|IllegalArgument|IllegalState|IllegalMonitorState|URISyntax|MalformedURL"
+                    + "|UnknownHost|UnsupportedEncoding|DataIntegrityViolation|Interrupted|Jackson|Json\\w*|\\w*Parse"
+                    + "|NoSuch\\w+|Duplicate\\w*|Invalid\\w*|Illformed\\w*"
+                    + "|\\w*(NotFound|AlreadyExists|Conflict|OptimisticLock\\w*))Exception");
+
+    /** True when every caught type names one expected condition, so dropping it is a decision about a known case. */
+    public static boolean catchesAnExpectedCondition(CatchEvidence evidence) {
+        return evidence.caughtTypes().stream().allMatch(type -> EXPECTED_CONDITION.matcher(type).matches());
     }
 
     /** True when the invocation looks like a call on an application logger. */

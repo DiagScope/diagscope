@@ -64,6 +64,12 @@ public record AnalyzedProject(
         this(name, root, layout, methods, entrypoints, discoveredSourceFiles, parseFailures, aspects, List.of());
     }
 
+    /** The same project with other method models; the keys must stay the same. */
+    public AnalyzedProject withMethods(Map<MethodId, MethodModel> other) {
+        return new AnalyzedProject(name, root, layout, other, entrypoints, discoveredSourceFiles, parseFailures,
+                aspects, identityConflicts);
+    }
+
     /** The same project restricted to production or to test methods; entrypoints follow the methods. */
     public AnalyzedProject restrictedTo(boolean testSources) {
         var kept = new LinkedHashMap<MethodId, MethodModel>();

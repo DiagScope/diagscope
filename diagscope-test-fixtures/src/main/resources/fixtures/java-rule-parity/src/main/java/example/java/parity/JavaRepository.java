@@ -1,5 +1,8 @@
 package example.java.parity;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+
 @Repository
 class JavaRepository {
     private final DataSource dataSource;

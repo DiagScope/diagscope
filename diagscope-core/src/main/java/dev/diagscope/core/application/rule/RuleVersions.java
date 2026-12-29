@@ -59,8 +59,8 @@ public final class RuleVersions {
         // A factory that returns the resource, and a resource kept in a field, are not leaks of the acquiring method.
         // 1.2.0: a ResultSet from a named statement is covered by the statement; a getConnection() on a receiver that
         // is not a pool or driver (Liquibase's Database) is not a leak. Found on OpenMRS: 44 of 48 findings were these.
-        overrides.put(JdbcResourceLeakRule.ID, "1.2.0");
-        overrides.put(EntityManagerLeakRule.ID, "1.1.0");
+        overrides.put(JdbcResourceLeakRule.ID, "1.3.0");
+        overrides.put(EntityManagerLeakRule.ID, "1.2.0");
         // now(ZoneId) is the system clock too, so it is reported; the doc already said so but the code skipped it.
         overrides.put(ClockDependencyNotInjectedRule.ID, "1.1.0");
         // Only OkHttpClient is reported: RestTemplate and a default WebClient keep no pool of their own.
@@ -76,27 +76,27 @@ public final class RuleVersions {
         overrides.put(HighCardinalityMetricTagRule.ID, "1.1.0");
         // Transactional analysis gained self-invocation and propagation evidence.
         // 1.2.0: a parse or lookup that fails inside the method crosses no transactional boundary, so it is not reported.
-        overrides.put(TransactionalRollbackSuppressedRule.ID, "1.2.0");
+        overrides.put(TransactionalRollbackSuppressedRule.ID, "1.3.0");
         // The first two were found on OpenMRS and ThingsBoard. A constructor or validator whose name mentions a credential
         // (new BadCredentialsException("...")) is not a setter, and a sentence is not a secret.
         // @Cacheable on a JPA entity class is the second-level cache marker, not Spring's method cache.
         // The parsers no longer count it as proxied advice either, which removed 700 AOP findings on OpenMRS.
-        overrides.put(SelfInvocationProxyBypassRule.ID, "1.1.0");
+        overrides.put(SelfInvocationProxyBypassRule.ID, "1.2.0");
         overrides.put(UnmanagedAdviceTargetRule.ID, "1.1.0");
         overrides.put(CacheableOnPrivateMethodRule.ID, "1.1.0");
         overrides.put(CacheableOnVoidMethodRule.ID, "1.1.0");
         overrides.put(CacheEvictMissingRule.ID, "1.2.0");
         overrides.put(CacheNameMismatchRule.ID, "1.1.0");
-        overrides.put(SilentCatchRule.ID, "1.1.0");
+        overrides.put(SilentCatchRule.ID, "1.2.0");
         // Reported by a user: lock() in a try-with-resources (KeyLock.AutoUnlock) is released by the block. Also skipped now:
         // a lock() whose result is used, a lock-named wrapper method, `this.lock`, and a release helper in finally.
-        overrides.put(LockNotReleasedRule.ID, "1.1.0");
+        overrides.put(LockNotReleasedRule.ID, "1.1.1");
         // A task that catches Exception itself has observed its failure; a method named like the call it makes is a wrapper.
         overrides.put(AsyncResultUnobservedRule.ID, "1.1.0");
         // Concatenation of only literals and constants is one fixed string, and execute(() -> a + b) is not a query.
         overrides.put(NativeQueryStringConcatRule.ID, "1.1.0");
         // 1.1.0: a constructor is not a setter (new ApiKey("JWT", ...)).
-        overrides.put(SecretInStringLiteralRule.ID, "1.2.0");
+        overrides.put(SecretInStringLiteralRule.ID, "1.3.0");
         // A TransformerFactory that only writes (identity transform, no stylesheet) is MEDIUM, not HIGH.
         overrides.put(XmlExternalEntityRiskRule.ID, "1.1.0");
         // Mutiny recovery covers Multi operators and no longer reports chains that already observe
@@ -156,15 +156,15 @@ public final class RuleVersions {
         overrides.put(ObjectMapperCreatedPerRequestRule.ID, "1.0.1");
         overrides.put(RetryOnAllExceptionsRule.ID, "1.0.1");
         overrides.put(ScheduledNonVoidReturnRule.ID, "1.1.0");
-        overrides.put(ScheduledNoInitialDelayRule.ID, "1.1.0");
+        overrides.put(ScheduledNoInitialDelayRule.ID, "1.1.1");
         overrides.put(TransactionalAsyncCombinationRule.ID, "1.1.0");
-        overrides.put(TransactionalEventListenerMissingPhaseRule.ID, "2.0.0");
+        overrides.put(TransactionalEventListenerMissingPhaseRule.ID, "2.1.0");
         overrides.put(TransactionalOnRestControllerRule.ID, "2.1.0");
-        overrides.put(SilentFailureConversionRule.ID, "1.1.0"); // 1.1.0: yes/no predicates and IllegalArgumentException (a parse) are answers, not hidden failures
+        overrides.put(SilentFailureConversionRule.ID, "1.2.0"); // 1.1.0: yes/no predicates and IllegalArgumentException (a parse) are answers, not hidden failures
         overrides.put(GodClassRule.ID, "1.0.1");
         overrides.put(TransactionalOnFinalMethodRule.ID, "1.0.1");
         overrides.put(DeleteAllWithoutIdRule.ID, "1.0.1");
-        overrides.put(SpanNotClosedRule.ID, "1.0.1");
+        overrides.put(SpanNotClosedRule.ID, "1.1.0");
         overrides.put(MissingBulkheadOnHttpClientRule.ID, "1.0.1");
         overrides.put(SystemOutputRule.ID, "1.0.1");
         overrides.put(MapGetDereferencedWithoutCheckRule.ID, "1.0.1");
@@ -183,6 +183,15 @@ public final class RuleVersions {
         overrides.put(ThreadLocalNotRemovedRule.ID, "1.1.0");
         overrides.put(RateLimiterWithoutFallbackRule.ID, "1.0.2");
         overrides.put(MetricCreatedInLoopRule.ID, "1.0.1");
+        // 0.1.9, calibration on projects the rules had never seen: see "Third calibration round" in docs/RULE_AUDIT.md.
+        overrides.put(ReactiveResultDiscardedRule.ID, "1.1.0");
+        overrides.put(LogWithoutThrowableRule.ID, "1.1.0");
+        overrides.put(InterruptedExceptionSwallowedRule.ID, "1.1.0");
+        overrides.put(ScheduledTaskSwallowsFailureRule.ID, "1.1.0");
+        overrides.put(DatabaseResourceCloseNotGuardedRule.ID, "1.1.0");
+        overrides.put(ObjectInputStreamRiskRule.ID, "1.1.0");
+        overrides.put(NPlusOneQueryRiskRule.ID, "1.1.0");
+        overrides.put(StringFormatInLoopRule.ID, "1.0.1");
         return Map.copyOf(overrides);
     }
 }
