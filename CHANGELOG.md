@@ -4,6 +4,8 @@ All notable project changes are recorded in this file.
 
 ## Unreleased
 
+## 0.1.9 — 2026-12-29
+
 ### Fixed
 
 - False positives, found by scanning 16 open-source projects that no rule had been tuned on. The findings the
